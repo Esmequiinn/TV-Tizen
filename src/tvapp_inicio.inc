@@ -285,7 +285,11 @@ static void desenharCartaoFutebol(Cartao *c, GfxRect r, int foco, float a) {
   {
     const TvProg *p = tvguia_prog(c->prog);
     const char *liga = p ? tvguia_str(p->sub) : "";
-    if (!liga[0] && p) liga = tvguia_str(p->cat);
+    if (!liga[0] && p) {
+      const char *barra;
+      liga = tvguia_str(p->cat);
+      while ((barra = strchr(liga, '|'))) liga = barra + 1;
+    }
     ui_hora_faixa(c->ini, c->fim, h, sizeof h);
     ui_texto_corta(TXT_CW_TITULO, liga[0] ? liga : T("Fútbol"), r.x + 4, r.y + r.h + 18, r.w - 8, UI_BRANCO, a);
     snprintf(sub, sizeof sub, "%s · %s", h, c->canalNome);

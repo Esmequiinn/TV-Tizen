@@ -133,6 +133,7 @@ static const Trad TAB[] = {
   { "Viernes", 0, "Friday", "Sexta" },
   { "Sábado", 0, "Saturday", "Sábado" },
   { "La lista no tiene canales en vivo", 0, "The list has no live channels", "A lista não tem canais ao vivo" },
+  { "La dirección no es una lista M3U", 0, "That address isn't an M3U list", "Esse endereço não é uma lista M3U" },
   { "Sin conexión con la lista", 0, "Couldn't reach the list", "Sem conexão com a lista" },
   { "La guía no coincide con tus canales", 0, "The guide doesn't match your channels", "O guia não combina com seus canais" },
   { "Sin conexión con la guía", 0, "Couldn't reach the guide", "Sem conexão com o guia" },

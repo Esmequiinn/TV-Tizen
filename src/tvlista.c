@@ -468,12 +468,28 @@ static int corpoParece(const char *caminho) {
   return strstr(b, "#EXTM3U") || strstr(b, "#EXTINF");
 }
 
+void tvlista_url_direta(const char *in, char *out, size_t n) {
+  const char *p, *blob;
+  if (!strncmp(in, "http://github.com/", 18)) p = in + 18;
+  else if (!strncmp(in, "https://github.com/", 19)) p = in + 19;
+  else if (!strncmp(in, "https://www.github.com/", 23)) p = in + 23;
+  else { snprintf(out, n, "%s", in); return; }
+  blob = strstr(p, "/blob/");
+  if (!blob) blob = strstr(p, "/raw/");
+  if (!blob) { snprintf(out, n, "%s", in); return; }
+  snprintf(out, n, "https://raw.githubusercontent.com/%.*s/%s", (int)(blob - p), p, blob + (blob[1] == 'b' ? 6 : 5));
+  {
+    char *q = strpbrk(out, "?#");
+    if (q && !strncmp(q, "?raw=true", 9)) *q = 0;
+  }
+}
+
 static int fioCarga(void *u) {
   char cache[1024], tmp[1024], meta[1024], url[TVCFG_URL];
   int rede = SDL_AtomicGet(&pedidoRede);
   char *metaTxt;
   (void)u;
-  snprintf(url, sizeof url, "%s", tvcfg.lista);
+  tvlista_url_direta(tvcfg.lista, url, sizeof url);
   dados_caminho(cache, sizeof cache, "lista.m3u");
   dados_caminho(tmp, sizeof tmp, "lista.tmp");
   dados_caminho(meta, sizeof meta, "lista.url");
@@ -518,7 +534,8 @@ static int fioCarga(void *u) {
     } else {
       listaLiberar(montagemFim(M));
       remove(tmp);
-      if (status) snprintf(erroTexto, sizeof erroTexto, "HTTP %d", status);
+      if (ok) snprintf(erroTexto, sizeof erroTexto, "%s", "La dirección no es una lista M3U");
+      else if (status) snprintf(erroTexto, sizeof erroTexto, "HTTP %d", status);
       else snprintf(erroTexto, sizeof erroTexto, "%s", "Sin conexión con la lista");
       SDL_AtomicSet(&estado, TVL_ERRO);
     }

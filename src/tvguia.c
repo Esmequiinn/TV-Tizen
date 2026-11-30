@@ -415,15 +415,17 @@ static int fioRede(void *u) {
   for (p = strtok_r(urls, "\n", &s); p; p = strtok_r(NULL, "\n", &s)) {
     int status = 0, ok;
     long long bytes = 0;
+    char direta[2048];
     while (*p == ' ') p++;
     if (!*p) continue;
+    tvlista_url_direta(p, direta, sizeof direta);
     memset(&x, 0, sizeof x);
     x.canal = cbCanal;
     x.icone = cbIcone;
     x.programa2 = cbPrograma;
     x.u = &K;
     if (!xmltv_iniciar(&x)) continue;
-    ok = rede_baixar_fluxo(p, 180, cab, alimentar, &x, 0, &status, &bytes);
+    ok = rede_baixar_fluxo(direta, 180, cab, alimentar, &x, 0, &status, &bytes);
     printf("[guia] fuente ok=%d http=%d bytes=%lld canales=%d programas=%d\n", ok, status, bytes, K.G->nc, K.G->np);
     fflush(stdout);
     xmltv_fim(&x);

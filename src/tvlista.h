@@ -46,5 +46,6 @@ const char *tvlista_canal_chave(int i);
 const char *tvlista_canal_grupo(int i);
 int tvlista_n(void);
 void tvlista_definir_epg(int canal, int epg);
+void tvlista_url_direta(const char *in, char *out, size_t n);
 
 #endif
