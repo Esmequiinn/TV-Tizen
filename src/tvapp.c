@@ -103,6 +103,8 @@ static int precisaMapear, guiaForcar, retomarVideo;
 static int listaJaCarregou;
 
 static void tocarCanal(int c, int op, int modo);
+static Uint32 abrirEm;
+static int adiarAbertura;
 static void pararVideo(void);
 static void reconstruirFiltro(void);
 static void abrirModal(int campo);
@@ -170,10 +172,20 @@ static int aspectoRecorta(int modo) {
   return r.x < -0.5f || r.y < -0.5f || r.x + r.w > 1920.5f || r.y + r.h > 1080.5f;
 }
 
+static const char *chaveCanal(void) {
+  const TvLista *l = L();
+  return l && canal >= 0 && canal < l->nCanais ? TV_S(l, l->canais[canal].chave) : "";
+}
+
+static int aspectoCanal(void) {
+  int m = tvcfg_imagem(chaveCanal());
+  return m < 0 || m >= ASP_N ? 0 : m;
+}
+
 static void aplicarAspecto(void) {
   GfxRect r, d;
   float qw = (float)video_largura(), qh = (float)video_altura();
-  int sx, sy, sw, sh, modo = tvcfg.aspecto;
+  int sx, sy, sw, sh, modo = aspectoCanal();
   if (modo < 0 || modo >= ASP_N) modo = 0;
   if (!video_recorte_fonte() && aspectoRecorta(modo)) modo = 0;
   r = aspectoRect(modo);
@@ -208,6 +220,7 @@ static void iniciarOpcao(int proxy) {
   const TvOpcao *o;
   static char buf[4400], px[4600];
   const char *url, *cab, *alvo;
+  abrirEm = 0;
   if (!l || canal < 0 || canal >= l->nCanais) return;
   k = &l->canais[canal];
   if (!k->nOp) return;
@@ -256,10 +269,18 @@ static void tocarCanal(int c, int op, int modo) {
     snprintf(tvcfg.ultimo, sizeof tvcfg.ultimo, "%s", TV_S(l, l->canais[c].chave));
     tvcfg_salvar();
   }
+  if (adiarAbertura) {
+    abrirEm = agoraTk + 650;
+    if (!abrirEm) abrirEm = 1;
+    tocouEm = agoraTk;
+    prontoEm = 0;
+    return;
+  }
   iniciarOpcao(1);
 }
 
 static void pararVideo(void) {
+  abrirEm = 0;
   if (modoVideo != MV_NADA) video_parar();
   modoVideo = MV_NADA;
   retomarVideo = 0;
@@ -267,14 +288,13 @@ static void pararVideo(void) {
 }
 
 static void ciclarAspecto(void) {
-  int i, m = tvcfg.aspecto;
+  int i, m = aspectoCanal();
   char b[96];
   for (i = 0; i < ASP_N; i++) {
     m = (m + 1) % ASP_N;
     if (video_recorte_fonte() || !aspectoRecorta(m)) break;
   }
-  tvcfg.aspecto = m;
-  tvcfg_salvar();
+  tvcfg_imagem_definir(chaveCanal(), m);
   if (modoVideo == MV_CHEIO) aplicarAspecto();
   snprintf(b, sizeof b, "%s: %s", T("Imagen"), T(ASP_NOME[m]));
   toast(b);
@@ -352,6 +372,10 @@ static void proximaTentativa(void) {
 static void vigiarVideo(void) {
   int falhou = 0;
   if (canal < 0 || modoVideo == MV_NADA || semSinal || retomarVideo) return;
+  if (abrirEm) {
+    if ((Sint32)(agoraTk - abrirEm) >= 0) iniciarOpcao(1);
+    return;
+  }
   if (modoVideo == MV_CHEIO && (video_largura() != aspW || video_altura() != aspH)) {
     aspW = video_largura();
     aspH = video_altura();
@@ -563,7 +587,9 @@ static void zap(int d) {
   if (!n) return;
   if (pos >= 0 && nFiltro) c = filtro[((pos + d) % nFiltro + nFiltro) % nFiltro];
   else c = canal < 0 ? 0 : ((canal + d) % n + n) % n;
+  adiarAbertura = 1;
   irPlayer(c, 0);
+  adiarAbertura = 0;
 }
 
 static void anterior(void) {

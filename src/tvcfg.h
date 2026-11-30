@@ -34,6 +34,8 @@ typedef struct {
 int tvcfg_favorito(const char *chave);
 int tvcfg_favorito_alternar(const char *chave);
 int tvcfg_favoritos_n(void);
+int tvcfg_imagem(const char *chave);
+void tvcfg_imagem_definir(const char *chave, int modo);
 
 int tvcfg_recentes(TvRecente *dst, int max);
 void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone, long long fim);

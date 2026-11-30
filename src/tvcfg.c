@@ -128,6 +128,75 @@ int tvcfg_favorito_alternar(const char *chave) {
   return 1;
 }
 
+#define TV_IMG_MAX 2000
+static char *imgChave[TV_IMG_MAX];
+static int imgModo[TV_IMG_MAX], nImg, imgLidos;
+
+static void imgLer(void) {
+  char *t, *p;
+  if (imgLidos) return;
+  imgLidos = 1;
+  t = dados_ler("imagen.txt");
+  if (!t) return;
+  for (p = t; *p && nImg < TV_IMG_MAX;) {
+    char *fim = strchr(p, '\n'), *tab;
+    if (fim) *fim = 0;
+    tab = strchr(p, '\t');
+    if (tab && tab[1]) {
+      imgModo[nImg] = atoi(p);
+      imgChave[nImg] = strdup(tab + 1);
+      if (imgChave[nImg]) nImg++;
+    }
+    if (!fim) break;
+    p = fim + 1;
+  }
+  free(t);
+}
+
+static void imgGravar(void) {
+  size_t cap = 16, u = 0;
+  char *b;
+  int i;
+  for (i = 0; i < nImg; i++) cap += strlen(imgChave[i]) + 16;
+  b = malloc(cap);
+  if (!b) return;
+  b[0] = 0;
+  for (i = 0; i < nImg; i++) u += (size_t)snprintf(b + u, cap - u, "%d\t%s\n", imgModo[i], imgChave[i]);
+  dados_gravar("imagen.txt", b);
+  free(b);
+}
+
+int tvcfg_imagem(const char *chave) {
+  int i;
+  imgLer();
+  if (chave && *chave)
+    for (i = 0; i < nImg; i++) if (!strcmp(imgChave[i], chave)) return imgModo[i];
+  return tvcfg.aspecto;
+}
+
+void tvcfg_imagem_definir(const char *chave, int modo) {
+  int i;
+  imgLer();
+  if (!chave || !*chave) return;
+  for (i = 0; i < nImg; i++)
+    if (!strcmp(imgChave[i], chave)) {
+      if (imgModo[i] == modo) return;
+      imgModo[i] = modo;
+      imgGravar();
+      return;
+    }
+  if (nImg >= TV_IMG_MAX) {
+    free(imgChave[0]);
+    memmove(&imgChave[0], &imgChave[1], sizeof imgChave[0] * (TV_IMG_MAX - 1));
+    memmove(&imgModo[0], &imgModo[1], sizeof imgModo[0] * (TV_IMG_MAX - 1));
+    nImg--;
+  }
+  imgChave[nImg] = strdup(chave);
+  if (!imgChave[nImg]) return;
+  imgModo[nImg++] = modo;
+  imgGravar();
+}
+
 static int campos(char *linha, char **c, int max) {
   int k = 0;
   c[k++] = linha;
