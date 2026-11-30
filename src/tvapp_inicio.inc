@@ -372,7 +372,7 @@ static void desenharPreviaInfo(void) {
   const char *poster = NULL;
   if (!l || !nFiltro) return;
   c = filtro[gSel];
-  num = c + 1;
+  num = numeroDe(c);
   p = tvguia_prog(gProg);
   ui_cor((GfxRect){ janelaPrevia.x - 2, janelaPrevia.y - 2, janelaPrevia.w + 4, janelaPrevia.h + 4 }, 0.04f, 0x000000, 1.0f);
   if (modoVideo == MV_PREVIA && canal >= 0 && !semSinal) {
@@ -380,7 +380,7 @@ static void desenharPreviaInfo(void) {
     if (!prontoEm) ui_spinner(janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h * 0.5f, 30, 1.0f);
     if (canal != c) {
       float w;
-      snprintf(b, sizeof b, "%d  ·  %s", canal + 1, TV_S(l, l->canais[canal].nome));
+      snprintf(b, sizeof b, "%d  ·  %s", numeroDe(canal), TV_S(l, l->canais[canal].nome));
       w = fminf(ui_largura(TXT_G22M, b), janelaPrevia.w - 80) + 40;
       ui_cor((GfxRect){ janelaPrevia.x + 16, janelaPrevia.y + janelaPrevia.h - 58, w, 42 }, 0.5f, 0x000000, 0.7f);
       ui_texto_corta(TXT_G22M, b, janelaPrevia.x + 36, janelaPrevia.y + janelaPrevia.h - 58 + (42 - ui_altura(TXT_G22M)) * 0.5f, janelaPrevia.w - 80, UI_BRANCO, 1.0f);
@@ -476,7 +476,7 @@ static void desenharGuia(void) {
     GfxRect cc = { G_X, y, G_CANAL_W, G_LINHA - 8 };
     char num[16];
     ui_cor(cc, 0.12f, foco ? 0x22304F : 0x101829, 1.0f);
-    snprintf(num, sizeof num, "%d", c + 1);
+    snprintf(num, sizeof num, "%d", numeroDe(c));
     ui_texto(TXT_G22M, num, cc.x + 16, cc.y + (cc.h - ui_altura(TXT_G22M)) * 0.5f, foco ? UI_BRANCO : UI_APAGADO, 1.0f);
     ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome), (GfxRect){ cc.x + 76, cc.y + 12, 100, cc.h - 24 }, 1.0f);
     {

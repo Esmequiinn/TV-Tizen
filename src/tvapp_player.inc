@@ -134,7 +134,7 @@ static void desenharLista(void) {
     GfxRect r = { 40, LST_TOPO + (float)(i - listaTopo) * LST_LINHA, LST_W - 80, LST_LINHA - 8 };
     char num[16];
     if (f) ui_cor(r, 0.14f, 0xFFFFFF, 1.0f);
-    snprintf(num, sizeof num, "%d", c + 1);
+    snprintf(num, sizeof num, "%d", numeroDe(c));
     ui_texto(TXT_G22M, num, r.x + 18, r.y + (r.h - ui_altura(TXT_G22M)) * 0.5f, f ? 0x3A4660 : UI_APAGADO, 1.0f);
     ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome), (GfxRect){ r.x + 84, r.y + 14, 104, r.h - 28 }, 1.0f);
     {
@@ -179,7 +179,12 @@ static void desenharBarra(void) {
   ui_cor((GfxRect){ 60, 752, 1800, 284 }, 0.06f, 0x1E222C, 0.9f * a);
   ui_cor((GfxRect){ 100, 786, 200, 112 }, 0.1f, 0x2C3140, a);
   ui_logo(TV_S(l, l->canais[canal].logo), TV_S(l, l->canais[canal].nome), (GfxRect){ 114, 796, 172, 92 }, a);
-  snprintf(b, sizeof b, "%d   %s", canal + 1, TV_S(l, l->canais[canal].nome));
+  snprintf(b, sizeof b, "%s", TV_S(l, l->canais[canal].nome));
+  {
+    char nb[16];
+    snprintf(nb, sizeof nb, "%d", numeroDe(canal));
+    ui_texto(TXT_HEADLINE, nb, 104, 918, UI_BRANCO, a);
+  }
   if (nOp > 1) {
     char o[64];
     snprintf(o, sizeof o, T("Opción %d de %d"), opcao + 1, nOp);

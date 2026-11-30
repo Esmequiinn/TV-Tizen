@@ -148,11 +148,14 @@ static void recentesLer(void) {
   t = dados_ler("recientes.txt");
   if (!t) return;
   for (p = t; *p && nRecentes < TV_RECENTES_MAX;) {
-    char *fim = strchr(p, '\n'), *c[5];
+    char *fim = strchr(p, '\n'), *c[6];
+    int nc;
     if (fim) *fim = 0;
-    if (campos(p, c, 5) == 5) {
+    nc = campos(p, c, 6);
+    if (nc >= 5) {
       TvRecente *r = &recentes[nRecentes++];
       r->quando = atoll(c[0]);
+      r->fim = nc >= 6 ? atoll(c[5]) : 0;
       snprintf(r->chave, sizeof r->chave, "%s", c[1]);
       snprintf(r->canal, sizeof r->canal, "%s", c[2]);
       snprintf(r->titulo, sizeof r->titulo, "%s", c[3]);
@@ -177,8 +180,8 @@ static void recentesGravar(void) {
   if (!b) return;
   b[0] = 0;
   for (i = 0; i < nRecentes; i++)
-    u += (size_t)snprintf(b + u, cap - u, "%lld\t%s\t%s\t%s\t%s\n", recentes[i].quando, recentes[i].chave,
-                          recentes[i].canal, recentes[i].titulo, recentes[i].icone);
+    u += (size_t)snprintf(b + u, cap - u, "%lld\t%s\t%s\t%s\t%s\t%lld\n", recentes[i].quando, recentes[i].chave,
+                          recentes[i].canal, recentes[i].titulo, recentes[i].icone, recentes[i].fim);
   dados_gravar("recientes.txt", b);
   free(b);
 }
@@ -190,13 +193,14 @@ int tvcfg_recentes(TvRecente *dst, int max) {
   return i;
 }
 
-void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone) {
+void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone, long long fim) {
   TvRecente r;
   int i;
   recentesLer();
   if (!chave || !*chave) return;
   memset(&r, 0, sizeof r);
   r.quando = (long long)time(NULL);
+  r.fim = fim;
   limparTab(r.chave, sizeof r.chave, chave);
   limparTab(r.canal, sizeof r.canal, canal);
   limparTab(r.titulo, sizeof r.titulo, titulo);

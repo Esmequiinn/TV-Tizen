@@ -24,7 +24,7 @@ int tvcfg_relogio_12h(void);
 
 #define TV_RECENTES_MAX 24
 typedef struct {
-  long long quando;
+  long long quando, fim;
   char chave[256];
   char canal[200];
   char titulo[240];
@@ -36,7 +36,7 @@ int tvcfg_favorito_alternar(const char *chave);
 int tvcfg_favoritos_n(void);
 
 int tvcfg_recentes(TvRecente *dst, int max);
-void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone);
+void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone, long long fim);
 void tvcfg_recentes_limpar(void);
 
 #define TV_AVISOS_MAX 64

@@ -368,15 +368,19 @@ static void vigiarVideo(void) {
 static void marcarRecente(void) {
   const TvLista *l = L();
   const char *titulo, *ico = "";
+  long long fim = 0;
   int p;
   if (!l || canal < 0 || modoVideo != MV_CHEIO || !prontoEm || agoraTk - prontoEm < 8000) return;
   p = progAtual(canal, agoraS);
   titulo = p >= 0 ? progTitulo(p) : TV_S(l, l->canais[canal].nome);
-  if (p >= 0) ico = tvguia_str(tvguia_prog(p)->icone);
+  if (p >= 0) {
+    ico = tvguia_str(tvguia_prog(p)->icone);
+    fim = tvguia_prog(p)->fim;
+  }
   if (!strcmp(marcadoChave, TV_S(l, l->canais[canal].chave)) && !strcmp(marcadoTitulo, titulo)) return;
   snprintf(marcadoChave, sizeof marcadoChave, "%s", TV_S(l, l->canais[canal].chave));
   snprintf(marcadoTitulo, sizeof marcadoTitulo, "%s", titulo);
-  tvcfg_recente_marcar(marcadoChave, TV_S(l, l->canais[canal].nome), titulo, ico);
+  tvcfg_recente_marcar(marcadoChave, TV_S(l, l->canais[canal].nome), titulo, ico, fim);
   nRecentes = -1;
 }
 
@@ -430,6 +434,7 @@ static void carregarRecentes(void) {
     Cartao *c = &recentes[nRecentes];
     memset(c, 0, sizeof *c);
     c->tipo = FI_RECENTES;
+    if (r[i].fim ? r[i].fim <= agoraS : r[i].quando + 3 * 3600 <= agoraS) continue;
     c->canal = tvlista_canal_por_chave(r[i].chave);
     if (c->canal < 0) continue;
     snprintf(c->chave, sizeof c->chave, "%s", r[i].chave);
@@ -537,11 +542,27 @@ static void irPlayer(int c, int op) {
   tocarCanal(c, op, MV_CHEIO);
 }
 
+static int numeroDe(int c) {
+  if (grupoSel == -2) {
+    int pos = posNoFiltro(c);
+    if (pos >= 0) return pos + 1;
+  }
+  return c + 1;
+}
+
+static int canalDoNumero(int n) {
+  const TvLista *l = L();
+  if (!l || n < 1) return -1;
+  if (grupoSel == -2) return n <= nFiltro ? filtro[n - 1] : -1;
+  return n <= l->nCanais ? n - 1 : -1;
+}
+
 static void zap(int d) {
   const TvLista *l = L();
-  int n = l ? l->nCanais : 0, c;
+  int n = l ? l->nCanais : 0, c, pos = posNoFiltro(canal);
   if (!n) return;
-  c = canal < 0 ? 0 : ((canal + d) % n + n) % n;
+  if (pos >= 0 && nFiltro) c = filtro[((pos + d) % nFiltro + nFiltro) % nFiltro];
+  else c = canal < 0 ? 0 : ((canal + d) % n + n) % n;
   irPlayer(c, 0);
 }
 
@@ -553,22 +574,22 @@ static void anterior(void) {
 
 static void numeroConfirmar(void) {
   const TvLista *l = L();
-  int n = atoi(numero);
+  int c = canalDoNumero(atoi(numero));
   numero[0] = 0;
-  if (!l || n < 1 || n > l->nCanais) { toast(T("Ese canal no existe")); return; }
+  if (!l || c < 0) { toast(T("Ese canal no existe")); return; }
   if (tela == TELA_INICIO && naGuia()) {
     zona = ZONA_GUIA;
-    guiaFocarCanal(n - 1);
+    guiaFocarCanal(c);
     gMexeuEm = agoraTk;
     return;
   }
   if (tela == TELA_PLAYER && listaAberta) {
-    int pos = posNoFiltro(n - 1);
-    if (pos < 0) { grupoSel = -1; reconstruirFiltro(); pos = n - 1; }
+    int pos = posNoFiltro(c);
+    if (pos < 0) { grupoSel = -1; reconstruirFiltro(); pos = c; }
     listaSel = pos;
     return;
   }
-  irPlayer(n - 1, 0);
+  irPlayer(c, 0);
 }
 
 static void avisoAlternar(int c, int p) {
@@ -679,7 +700,10 @@ void app_atualizar(float dt, Uint32 agora) {
     tvguia_atualizar(L(), guiaForcar);
     if (tvguia_estado() == TVG_REDE) guiaForcar = 0;
   }
-  if (agoraTk - futebolEm > 60000) carregarFutebol();
+  if (agoraTk - futebolEm > 60000) {
+    carregarFutebol();
+    nRecentes = -1;
+  }
   if (nRecentes < 0) carregarRecentes();
   montarFileiras();
   vigiarVideo();
@@ -762,10 +786,10 @@ static void desenharNumero(void) {
   int n;
   GfxRect r = { 1520, 60, 320, 150 };
   if (!numero[0]) return;
-  n = atoi(numero);
+  n = canalDoNumero(atoi(numero));
   ui_cor(r, 0.12f, 0x0E1628, 0.95f);
   ui_texto_dir(TXT_PLR_TITULO, numero, r.x + r.w - 28, r.y + 14, UI_BRANCO, 1.0f);
-  if (l && n >= 1 && n <= l->nCanais) ui_texto_corta(TXT_CAPTION, TV_S(l, l->canais[n - 1].nome), r.x + 28, r.y + 100, r.w - 56, UI_CINZA, 1.0f);
+  if (l && n >= 0) ui_texto_corta(TXT_CAPTION, TV_S(l, l->canais[n].nome), r.x + 28, r.y + 100, r.w - 56, UI_CINZA, 1.0f);
   else ui_texto(TXT_CAPTION, T("Sin canal"), r.x + 28, r.y + 100, UI_APAGADO, 1.0f);
 }
 
