@@ -34,8 +34,9 @@ echo "[1/3] libnuvio.so $VER"
 ctr_run --rm --platform "$TPK_PLATFORM" -e TV_VERSAO="$VER" -e JOBS="${TV_BUILD_JOBS:-6}" \
   -v "$RAIZ":/work -v "$CACHE/prefix":/deps -w /work "$TPK_IMAGE" sh -c '
   set -e
-  FLAGS="$CFLAGS -DNV_TPK -include src/tpk.h -fvisibility=hidden -Wno-unused-result -DNV_VERSAO=\"$TV_VERSAO\" -I/deps/include -I/deps/include/SDL2"
-  KEY=$(printf "%s" "$FLAGS" | sha256sum | cut -d" " -f1)
+  printf "%s\n" "-DNV_VERSAO=\\\"$TV_VERSAO\\\"" > /tmp/flags
+  FLAGS="$CFLAGS -DNV_TPK -include src/tpk.h -fvisibility=hidden -Wno-unused-result @/tmp/flags -I/deps/include -I/deps/include/SDL2"
+  KEY=$( { cat /tmp/flags; printf "%s" "$FLAGS"; } | sha256sum | cut -d" " -f1)
   O="build/tpk/objects/$KEY/common"; O40="build/tpk/objects/$KEY/tpk40"
   SOURCES=$(ls src/*.c | sort)
   make -s -f tools/native-objects.mk -j "$JOBS" CC=gcc OBJDIR="$O" SOURCES="$SOURCES" NATIVE_FLAGS="$FLAGS"
