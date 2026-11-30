@@ -1,0 +1,7 @@
+build/
+local.properties
+tizen-tpk/*/bin/
+tizen-tpk/*/obj/
+tizen-tpk/*/lib/
+tizen-tpk/*/res/
+tizen-tpk/*/shared/

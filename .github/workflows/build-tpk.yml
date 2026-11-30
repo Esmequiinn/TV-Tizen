@@ -1,0 +1,95 @@
+name: Build TPK
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: build-tpk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      TV_TPK_PACOTES: "NuvioTpk40 NuvioTpk"
+      DOTNET_ROOT: ${{ github.workspace }}/.dotnet
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      TV_TPK_CACHE: ${{ github.workspace }}/.cache/tv-tpk
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stamp version
+        run: |
+          VER="1.0.${{ github.run_number }}"
+          echo "TV_VERSAO=$VER" >> "$GITHUB_ENV"
+          echo "$VER" > VERSION
+
+      - name: Enable ARM emulation for Docker
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Restore static dependencies cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TV_TPK_CACHE }}
+          key: tv-tpk-deps-${{ hashFiles('tools/tpk/Dockerfile', 'tools/tpk/deps.sh') }}
+
+      - name: Install .NET 8 and the Samsung Tizen workload
+        run: |
+          curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 8.0 --install-dir "$DOTNET_ROOT"
+          export PATH="$DOTNET_ROOT:$PATH"
+          curl -fsSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o workload-install.sh
+          bash workload-install.sh
+          dotnet workload list
+
+      - name: Use linux/arm instead of linux/arm/v5
+        run: sed -i 's#linux/arm/v5#linux/arm#g' tools/tpk/sdk.sh
+
+      - name: Build the TPK
+        run: |
+          export PATH="$DOTNET_ROOT:$PATH"
+          set -o pipefail
+          bash tools/tpk.sh 2>&1 | tee build.log
+
+      - name: Save static dependencies cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TV_TPK_CACHE }}
+          key: tv-tpk-deps-${{ hashFiles('tools/tpk/Dockerfile', 'tools/tpk/deps.sh') }}
+
+      - name: Show build error summary
+        if: failure()
+        run: |
+          {
+            echo '### Build failed - last 60 lines'
+            echo '```'
+            tail -n 60 build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload TPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TV-tpk
+          path: build/tpk/*.tpk
+          if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v$TV_VERSAO" build/tpk/*.tpk build/tpk/libnuvio-$TV_VERSAO-tpk-arm.so build/tpk/libnuvio-$TV_VERSAO-tpk40-arm.so \
+            --title "TV $TV_VERSAO" \
+            --notes "NuvioTpk40: teles 2018-2020 (Tizen 4 a 5.5). NuvioTpk: teles 2024 en adelante (Tizen 8 y 9). La primera vez se instala con Apps2Samsung; después la app se actualiza sola." \
+            --target "${{ github.sha }}" --latest
