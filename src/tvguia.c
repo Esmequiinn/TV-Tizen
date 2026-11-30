@@ -13,7 +13,7 @@
 #define TVG_ANTES (4LL * 3600)
 #define TVG_DEPOIS (30LL * 3600)
 #define TVG_DESC 420
-#define TVG_MAGICA 0x31475654u
+#define TVG_MAGICA 0x32475654u
 
 typedef struct {
   char **s;
@@ -247,6 +247,18 @@ static void cbIcone(const char *id, const char *src, void *u) {
   if (g >= 0 && !K->G->c[g].icone) K->G->c[g].icone = arenaStr(K->G, src);
 }
 
+static void espacos(const char *s, char *dst, size_t n) {
+  size_t o = 0;
+  int esp = 0;
+  for (; s && *s && o + 1 < n; s++) {
+    if (*s == '\n' || *s == '\r' || *s == '\t' || *s == ' ') { esp = o > 0; continue; }
+    if (esp && o + 2 < n) dst[o++] = ' ';
+    esp = 0;
+    dst[o++] = *s;
+  }
+  dst[o] = 0;
+}
+
 static void cbPrograma(const XmltvProg *p, void *u) {
   Carga *K = u;
   TvGuia *G = K->G;
@@ -276,10 +288,15 @@ static void cbPrograma(const XmltvProg *p, void *u) {
   q->ini = p->ini;
   q->fim = fim;
   q->canal = g;
-  q->titulo = arenaStr(G, p->titulo);
-  q->sub = arenaStr(G, p->sub);
-  snprintf(desc, sizeof desc, "%s", p->desc ? p->desc : "");
-  if (strlen(p->desc ? p->desc : "") > TVG_DESC) {
+  {
+    char t[300];
+    espacos(p->titulo, t, sizeof t);
+    q->titulo = arenaStr(G, t);
+    espacos(p->sub, t, sizeof t);
+    q->sub = arenaStr(G, t);
+  }
+  espacos(p->desc, desc, sizeof desc);
+  if (strlen(desc) > TVG_DESC) {
     char *e = desc + TVG_DESC;
     *e = 0;
     while (e > desc && (*e & 0xC0) == 0x80) *e-- = 0;

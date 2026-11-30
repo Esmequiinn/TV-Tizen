@@ -292,6 +292,12 @@ namespace NuvioTpk
             base.OnPause();
         }
 
+        protected override void OnResume()
+        {
+            NvLib.Ciclo?.Invoke(2);
+            base.OnResume();
+        }
+
         protected override void OnLowMemory(Tizen.Applications.LowMemoryEventArgs e)
         {
             NvLib.Ciclo?.Invoke(1);

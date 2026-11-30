@@ -99,7 +99,7 @@ static Qr modalQr;
 static int modalQrOk;
 static Uint32 modalCursor;
 
-static int precisaMapear, guiaForcar;
+static int precisaMapear, guiaForcar, retomarVideo;
 static int listaJaCarregou;
 
 static void tocarCanal(int c, int op, int modo);
@@ -130,8 +130,75 @@ static const char *progTitulo(int p) {
   return q ? tvguia_str(q->titulo) : "";
 }
 
+static const char *const ASP_NOME[] = { "Original", "Recortar", "Estirar", "Zoom leve", "Zoom cine", "Zoom ultra", "Ajustar alto", "Ajustar ancho" };
+#define ASP_N 8
+static int aspW, aspH;
+
+static GfxRect aspectoRect(int modo) {
+  const float tw = 1920.0f, th = 1080.0f, tela = tw / th;
+  float q = video_largura() > 0 && video_altura() > 0 ? (float)video_largura() / (float)video_altura() : tela;
+  float bw, bh, sx = 1.0f, sy = 1.0f;
+  GfxRect r;
+  switch (modo) {
+    case 2: bw = tw; bh = th; break;
+    case 1: case 3: case 4: case 6:
+      if (q > tela) { bh = th; bw = bh * q; } else { bw = tw; bh = bw / q; }
+      break;
+    default:
+      if (q > tela) { bw = tw; bh = bw / q; } else { bh = th; bw = bh * q; }
+      break;
+  }
+  switch (modo) {
+    case 1: sx = sy = (q > tela) ? q / tela : tela / q; break;
+    case 2: if (q > tela) sy = q / tela; else sx = tela / q; break;
+    case 3: sx = sy = 1.15f; break;
+    case 4: sx = sy = 1.34f; break;
+    case 5: sx = sy = 1.55f; break;
+    case 6: if (q > tela) sx = sy = q / tela; break;
+    case 7: if (q < tela) sx = sy = tela / q; break;
+    default: break;
+  }
+  r.w = bw * sx;
+  r.h = bh * sy;
+  r.x = (tw - r.w) * 0.5f;
+  r.y = (th - r.h) * 0.5f;
+  return r;
+}
+
+static int aspectoRecorta(int modo) {
+  GfxRect r = aspectoRect(modo);
+  return r.x < -0.5f || r.y < -0.5f || r.x + r.w > 1920.5f || r.y + r.h > 1080.5f;
+}
+
+static void aplicarAspecto(void) {
+  GfxRect r, d;
+  float qw = (float)video_largura(), qh = (float)video_altura();
+  int sx, sy, sw, sh, modo = tvcfg.aspecto;
+  if (modo < 0 || modo >= ASP_N) modo = 0;
+  if (!video_recorte_fonte() && aspectoRecorta(modo)) modo = 0;
+  r = aspectoRect(modo);
+  d.x = r.x < 0 ? 0 : r.x;
+  d.y = r.y < 0 ? 0 : r.y;
+  d.w = (r.x + r.w > 1920 ? 1920 : r.x + r.w) - d.x;
+  d.h = (r.y + r.h > 1080 ? 1080 : r.y + r.h) - d.y;
+  if (d.w < 1 || d.h < 1) { video_janela(0, 0, 1920, 1080); return; }
+  if (qw < 2 || qh < 2 || !aspectoRecorta(modo)) {
+    video_janela((int)(d.x + 0.5f), (int)(d.y + 0.5f), (int)(d.w + 0.5f), (int)(d.h + 0.5f));
+    return;
+  }
+  sx = (int)((d.x - r.x) / r.w * qw + 0.5f) & ~1;
+  sy = (int)((d.y - r.y) / r.h * qh + 0.5f) & ~1;
+  sw = (int)(d.w / r.w * qw + 0.5f) & ~1;
+  sh = (int)(d.h / r.h * qh + 0.5f) & ~1;
+  if (sx < 0) sx = 0;
+  if (sy < 0) sy = 0;
+  if (sx + sw > (int)qw) sw = (int)qw - sx;
+  if (sy + sh > (int)qh) sh = (int)qh - sy;
+  video_janela_fonte(sx, sy, sw, sh, (int)(d.x + 0.5f), (int)(d.y + 0.5f), (int)(d.w + 0.5f), (int)(d.h + 0.5f));
+}
+
 static void aplicarJanela(void) {
-  if (modoVideo == MV_CHEIO) video_janela(0, 0, 1920, 1080);
+  if (modoVideo == MV_CHEIO) aplicarAspecto();
   else if (modoVideo == MV_PREVIA) video_janela((int)janelaPrevia.x, (int)janelaPrevia.y, (int)janelaPrevia.w, (int)janelaPrevia.h);
 }
 
@@ -195,7 +262,48 @@ static void tocarCanal(int c, int op, int modo) {
 static void pararVideo(void) {
   if (modoVideo != MV_NADA) video_parar();
   modoVideo = MV_NADA;
+  retomarVideo = 0;
   prontoEm = 0;
+}
+
+static void ciclarAspecto(void) {
+  int i, m = tvcfg.aspecto;
+  char b[96];
+  for (i = 0; i < ASP_N; i++) {
+    m = (m + 1) % ASP_N;
+    if (video_recorte_fonte() || !aspectoRecorta(m)) break;
+  }
+  tvcfg.aspecto = m;
+  tvcfg_salvar();
+  if (modoVideo == MV_CHEIO) aplicarAspecto();
+  snprintf(b, sizeof b, "%s: %s", T("Imagen"), T(ASP_NOME[m]));
+  toast(b);
+}
+
+void player_ciclo_evento(Uint32 tipo) {
+  if (tipo == SDL_APP_WILLENTERBACKGROUND || tipo == SDL_APP_DIDENTERBACKGROUND) {
+    if (modoVideo != MV_NADA && canal >= 0 && !semSinal) {
+      retomarVideo = modoVideo;
+      video_parar();
+    }
+  } else if (tipo == SDL_APP_DIDENTERFOREGROUND && retomarVideo) {
+    modoVideo = retomarVideo;
+    retomarVideo = 0;
+    agoraTk = SDL_GetTicks();
+    tentouDireto = 0;
+    opcoesTentadas = 0;
+    religou = 0;
+    iniciarOpcao(1);
+  }
+}
+
+static void alternarFavorito(int c) {
+  const TvLista *l = L();
+  int on;
+  if (!l || c < 0 || c >= l->nCanais) return;
+  on = tvcfg_favorito_alternar(TV_S(l, l->canais[c].chave));
+  toast(on ? T("Agregado a favoritos") : T("Quitado de favoritos"));
+  if (grupoSel == -2) reconstruirFiltro();
 }
 
 static void mudarOpcao(int d) {
@@ -243,7 +351,12 @@ static void proximaTentativa(void) {
 
 static void vigiarVideo(void) {
   int falhou = 0;
-  if (canal < 0 || modoVideo == MV_NADA || semSinal) return;
+  if (canal < 0 || modoVideo == MV_NADA || semSinal || retomarVideo) return;
+  if (modoVideo == MV_CHEIO && (video_largura() != aspW || video_altura() != aspH)) {
+    aspW = video_largura();
+    aspH = video_altura();
+    aplicarAspecto();
+  }
   if (video_pronto() && !prontoEm) prontoEm = agoraTk;
   if (prontoEm && agoraTk - prontoEm > 30000) religou = 0;
   if (video_falhou() || video_terminou()) falhou = 1;
@@ -272,19 +385,22 @@ static void reconstruirFiltro(void) {
   int i;
   nFiltro = 0;
   if (!l) return;
-  if (grupoSel >= l->nGrupos) grupoSel = -1;
+  if (grupoSel >= l->nGrupos || grupoSel < -2) grupoSel = -1;
   if (capFiltro < l->nCanais) {
     int *nf = realloc(filtro, sizeof(int) * (size_t)(l->nCanais + 1));
     if (!nf) return;
     filtro = nf;
     capFiltro = l->nCanais;
   }
-  for (i = 0; i < l->nCanais; i++)
-    if (grupoSel < 0 || l->canais[i].grupoIdx == grupoSel) filtro[nFiltro++] = i;
+  for (i = 0; i < l->nCanais; i++) {
+    if (grupoSel == -2) { if (tvcfg_favorito(TV_S(l, l->canais[i].chave))) filtro[nFiltro++] = i; }
+    else if (grupoSel < 0 || l->canais[i].grupoIdx == grupoSel) filtro[nFiltro++] = i;
+  }
 }
 
 static const char *grupoNome(int g) {
   const TvLista *l = L();
+  if (g == -2) return T("Favoritos");
   if (!l || g < 0 || g >= l->nGrupos) return T("Todos los canales");
   return TV_S(l, l->grupos[g])[0] ? TV_S(l, l->grupos[g]) : T("Sin grupo");
 }
@@ -293,9 +409,9 @@ static void mudarGrupo(int d) {
   const TvLista *l = L();
   if (!l) return;
   grupoSel += d;
-  if (grupoSel < -1) grupoSel = l->nGrupos - 1;
-  if (grupoSel >= l->nGrupos) grupoSel = -1;
-  snprintf(tvcfg.grupo, sizeof tvcfg.grupo, "%s", grupoSel >= 0 ? TV_S(l, l->grupos[grupoSel]) : "");
+  if (grupoSel < -2) grupoSel = l->nGrupos - 1;
+  if (grupoSel >= l->nGrupos) grupoSel = -2;
+  snprintf(tvcfg.grupo, sizeof tvcfg.grupo, "%s", grupoSel == -2 ? "\001favoritos" : grupoSel >= 0 ? TV_S(l, l->grupos[grupoSel]) : "");
   tvcfg_salvar();
   reconstruirFiltro();
 }
@@ -519,7 +635,8 @@ static void listaChegou(void) {
   const TvLista *l = L();
   int i;
   grupoSel = -1;
-  if (l && tvcfg.grupo[0])
+  if (!strcmp(tvcfg.grupo, "\001favoritos")) grupoSel = -2;
+  else if (l && tvcfg.grupo[0])
     for (i = 0; i < l->nGrupos; i++)
       if (!strcmp(TV_S(l, l->grupos[i]), tvcfg.grupo)) { grupoSel = i; break; }
   reconstruirFiltro();

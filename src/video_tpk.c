@@ -409,8 +409,19 @@ static int mfEsperarAntes(const char *url, const char *cab);
 static atomic_int mfRecusas;   // EV_BUSCA_FALHOU (fio do host)
 static atomic_int mfAviso;     // video_tpk_aviso_busca consome
 static atomic_uint buscaFalhas;  // EV_BUSCA_FALHOU, so cresce (player.c: seek em voo)
+static atomic_int suspenso;
+static int pendAbrir;
+static char pendUrl[sizeof urlAtual], pendCab[sizeof cabecalhos];
 static void abrirHost(const char *url, const char *cab) {
   char seguros[sizeof cabecalhos];
+  if (atomic_load(&suspenso)) {
+    snprintf(pendUrl, sizeof pendUrl, "%s", url ? url : "");
+    snprintf(pendCab, sizeof pendCab, "%s", cab ? cab : "");
+    pendAbrir = 1;
+    printf("[video] tpk: app en segundo plano, la apertura espera a que vuelva\n");
+    fflush(stdout);
+    return;
+  }
   const char *orig = strstr(urlAtual, "://"), *dest = url ? strstr(url, "://") : NULL;
   size_t no = orig ? (size_t)(orig + 3 - urlAtual) + strcspn(orig + 3, "/?#") : 0;
   size_t nd = dest ? (size_t)(dest + 3 - url) + strcspn(dest + 3, "/?#") : 0;
@@ -1807,7 +1818,17 @@ void video_bombear(void) {
     abrirSessao();
   }
 }
+void video_tpk_suspender(int s) {
+  atomic_store(&suspenso, s ? 1 : 0);
+  if (!s && pendAbrir) {
+    pendAbrir = 0;
+    abrirHost(pendUrl, pendCab);
+  }
+}
+int video_tpk_suspenso(void) { return atomic_load(&suspenso); }
+
 void video_parar(void) {
+  pendAbrir = 0;
   largura = altura = 0; // Stopped stream metadata must not shape the next live open.
   parado = 1; resgateAte = 0;
   cdn.pend = 0; cdn.usado = 0; cdn.arquivo = 0;

@@ -121,7 +121,6 @@ void mkvfix_sondar_arquivo(const char *url, const char *cabecalhos, int usenet, 
 void mkvfix_sondar_relay(const char *url, const char *cabecalhos, const char *origem) { (void)url; (void)cabecalhos; (void)origem; }
 int mkvfix_url(char *out, size_t n) { (void)out; (void)n; return 0; }
 
-void player_ciclo_evento(Uint32 tipo) { (void)tipo; }
 
 void plrui_botao_repouso(GfxRect r, float a) { gfx_cor(r, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f * a); }
 void plrui_pilula_foco(GfxRect r, float a) { gfx_cor(r, 0.5f, 1.0f, 1.0f, 1.0f, a); }

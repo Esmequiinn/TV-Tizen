@@ -180,6 +180,11 @@ static void inicioEvento(SDL_Keycode k) {
     else if (k == SDLK_RIGHT) guiaMoverProg(1);
     else if (k == K_D || k == K_B) { mudarGrupo(k == K_D ? 1 : -1); gSel = 0; gTopo = 0; gTopoAnim = 0; gProg = nFiltro ? progAtual(filtro[0], gTempo) : -1; gMexeuEm = agoraTk; }
     else if (k == K_A && p) avisoAlternar(filtro[gSel], gProg);
+    else if (k == K_C && nFiltro) {
+      alternarFavorito(filtro[gSel]);
+      if (gSel >= nFiltro) gSel = nFiltro ? nFiltro - 1 : 0;
+      gProg = nFiltro ? progAtual(filtro[gSel], gTempo) : -1;
+    }
     else if (k == SDLK_RETURN && nFiltro) {
       if (p && p->ini > agoraS) avisoAlternar(filtro[gSel], gProg);
       else irPlayer(filtro[gSel], filtro[gSel] == canal ? opcao : 0);
@@ -362,8 +367,6 @@ static void desenharPreviaInfo(void) {
   if (modoVideo == MV_PREVIA && canal == c && !semSinal) {
     gfx_furo_raio(janelaPrevia, 0.04f);
     if (!prontoEm) {
-      ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome),
-              (GfxRect){ janelaPrevia.x + 254, janelaPrevia.y + 120, 260, 150 }, 0.35f);
       ui_spinner(janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h * 0.5f, 30, 1.0f);
     }
   } else {
@@ -406,6 +409,7 @@ static void desenharPreviaInfo(void) {
     int n = 0;
     if (p && p->ini > agoraS) { t[n] = UI_K_OK; r[n++] = T("Avisarme"); }
     else { t[n] = UI_K_OK; r[n++] = T("Ver"); }
+    t[n] = UI_K_C; r[n++] = T("Favorito");
     t[n] = UI_K_D; r[n++] = T("Grupo");
     t[n] = UI_K_GUIDE; r[n++] = T("Pantalla completa");
     ui_teclas(1840, 448, t, r, n, 0.9f);
@@ -435,7 +439,7 @@ static void desenharGuia(void) {
     ui_cor((GfxRect){ x, G_TOPO + 10, 2, 34 }, 0.0f, 0xFFFFFF, 0.12f);
   }
   if (!nFiltro) {
-    ui_texto(TXT_BODY, T("No hay canales en este grupo"), gx, y0 + 40, UI_CINZA, 1.0f);
+    ui_texto(TXT_BODY, grupoSel == -2 ? T("Aún no tienes favoritos. Agrega un canal con el botón amarillo (C).") : T("No hay canales en este grupo"), G_X, y0 + 40, UI_CINZA, 1.0f);
     return;
   }
   gfx_recorte(0, y0 - 4, 1920, 1080 - y0 + 4);
@@ -448,7 +452,14 @@ static void desenharGuia(void) {
     snprintf(num, sizeof num, "%d", c + 1);
     ui_texto(TXT_G22M, num, cc.x + 16, cc.y + (cc.h - ui_altura(TXT_G22M)) * 0.5f, foco ? UI_BRANCO : UI_APAGADO, 1.0f);
     ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome), (GfxRect){ cc.x + 76, cc.y + 12, 100, cc.h - 24 }, 1.0f);
-    ui_texto_corta(TXT_G22M, TV_S(l, l->canais[c].nome), cc.x + 190, cc.y + (cc.h - ui_altura(TXT_G22M)) * 0.5f, cc.w - 204, foco ? UI_BRANCO : 0xC9D3E3, 1.0f);
+    {
+      float nx = cc.x + 190, nw = cc.w - 204;
+      if (tvcfg_favorito(TV_S(l, l->canais[c].chave))) {
+        float sw = ui_texto(TXT_G22M, "★", nx, cc.y + (cc.h - ui_altura(TXT_G22M)) * 0.5f, 0xF5C542, 1.0f);
+        nx += sw + 8; nw -= sw + 8;
+      }
+      ui_texto_corta(TXT_G22M, TV_S(l, l->canais[c].nome), nx, cc.y + (cc.h - ui_altura(TXT_G22M)) * 0.5f, nw, foco ? UI_BRANCO : 0xC9D3E3, 1.0f);
+    }
     if (canal == c && modoVideo != MV_NADA) ui_cor((GfxRect){ cc.x, cc.y + 14, 5, cc.h - 28 }, 0.5f, UI_AZUL_CLARO, 1.0f);
     np = tvguia_progs(e, &p0);
     if (!np) {

@@ -149,10 +149,12 @@ static void appEsperaVez(int entregou) {
   pthread_cond_broadcast(&mudou);
   while (vez != VEZ_APP || cicloPendente) {
     if (cicloPendente) {
-      Uint32 tipo = cicloPendente == 2 ? SDL_APP_LOWMEMORY : SDL_APP_WILLENTERBACKGROUND;
+      Uint32 tipo = cicloPendente == 3 ? SDL_APP_DIDENTERFOREGROUND : cicloPendente == 2 ? SDL_APP_LOWMEMORY : SDL_APP_WILLENTERBACKGROUND;
       cicloPendente = 0;
       pthread_mutex_unlock(&trava);
+      if (tipo == SDL_APP_WILLENTERBACKGROUND) video_tpk_suspender(1);
       player_ciclo_evento(tipo);
+      if (tipo == SDL_APP_DIDENTERFOREGROUND) video_tpk_suspender(0);
       pthread_mutex_lock(&trava);
       pthread_cond_broadcast(&mudou);
     } else pthread_cond_wait(&mudou, &trava);
@@ -461,7 +463,7 @@ __attribute__((visibility("default")))
 void nv_tpk_ciclo(int memoria) {
   // Rendering may already be suspended: wake the app thread without needing GL.
   pthread_mutex_lock(&trava);
-  cicloPendente = memoria ? 2 : 1;
+  cicloPendente = memoria == 2 ? 3 : memoria ? 2 : 1;
   pthread_cond_broadcast(&mudou);
   pthread_mutex_unlock(&trava);
 }
@@ -474,6 +476,7 @@ void nv_tpk_tecla(const char *nome, int apertou) {
   SDL_Event e;
   if (!nome) return;
   if (apertou) tpkdesp_tecla(nome);
+  if (apertou && video_tpk_suspenso()) nv_tpk_ciclo(2);
   if (tpkteclas_evento(nome, apertou, &e)) SDL_PushEvent(&e);
 }
 #endif

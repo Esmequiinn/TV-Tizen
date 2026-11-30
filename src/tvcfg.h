@@ -9,6 +9,7 @@ typedef struct {
   char tmdb[160];
   int idioma;
   int h12;
+  int aspecto;
   char ultimo[256];
   char anterior[256];
   char grupo[200];
@@ -29,6 +30,10 @@ typedef struct {
   char titulo[240];
   char icone[600];
 } TvRecente;
+
+int tvcfg_favorito(const char *chave);
+int tvcfg_favorito_alternar(const char *chave);
+int tvcfg_favoritos_n(void);
 
 int tvcfg_recentes(TvRecente *dst, int max);
 void tvcfg_recente_marcar(const char *chave, const char *canal, const char *titulo, const char *icone);

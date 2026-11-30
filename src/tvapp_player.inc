@@ -60,6 +60,9 @@ static void listaEvento(SDL_Keycode k) {
     int c = filtro[listaSel];
     if (c == canal && !semSinal) listaAberta = 0;
     else tocarCanal(c, 0, MV_CHEIO);
+  } else if (k == K_C && nFiltro) {
+    alternarFavorito(filtro[listaSel]);
+    if (listaSel >= nFiltro) listaSel = nFiltro ? nFiltro - 1 : 0;
   } else if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == K_LISTA) listaAberta = 0;
   else if (k == K_GUIA) { listaAberta = 0; irInicio(1); }
 }
@@ -88,9 +91,11 @@ static void playerEvento(SDL_Keycode k) {
   }
   if (k == SDLK_UP || k == K_CHUP || k == SDLK_PAGEUP) { zap(1); return; }
   if (k == SDLK_DOWN || k == K_CHDN || k == SDLK_PAGEDOWN) { zap(-1); return; }
-  if (k == K_RW || k == K_C) { mudarOpcao(-1); return; }
-  if (k == K_FF || k == K_B) { mudarOpcao(1); return; }
-  if (k == K_INFO) {
+  if (k == K_RW) { mudarOpcao(-1); return; }
+  if (k == K_FF) { mudarOpcao(1); return; }
+  if (k == K_B) { ciclarAspecto(); return; }
+  if (k == K_C) { alternarFavorito(canal); if (barraAte) barraAte = agoraTk + 6000; return; }
+  if (k == K_INFO || k == K_D) {
     barraInfo = !(barraAte && barraInfo);
     barraAte = agoraTk + 10000;
     return;
@@ -122,6 +127,7 @@ static void desenharLista(void) {
   ui_texto(TXT_HEADLINE, "▶", 104 + fminf(ui_largura(TXT_HEADLINE, b), LST_W - 220) + 16, 82, UI_CINZA, 1.0f);
   snprintf(b, sizeof b, "%d", nFiltro);
   ui_texto_dir(TXT_G22M, b, LST_W - 40, 96, UI_APAGADO, 1.0f);
+  if (!nFiltro) ui_bloco(TXT_BODY, grupoSel == -2 ? T("Aún no tienes favoritos. Agrega un canal con el botón amarillo (C).") : T("No hay canales en este grupo"), 60, LST_TOPO + 20, LST_W - 120, 34, 3, UI_CINZA, 1.0f);
   for (i = listaTopo; i < nFiltro && i < listaTopo + LST_N; i++) {
     int c = filtro[i], f = i == listaSel, pr = progAtual(c, agoraS);
     const TvProg *p = tvguia_prog(pr);
@@ -131,7 +137,14 @@ static void desenharLista(void) {
     snprintf(num, sizeof num, "%d", c + 1);
     ui_texto(TXT_G22M, num, r.x + 18, r.y + (r.h - ui_altura(TXT_G22M)) * 0.5f, f ? 0x3A4660 : UI_APAGADO, 1.0f);
     ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome), (GfxRect){ r.x + 84, r.y + 14, 104, r.h - 28 }, 1.0f);
-    ui_texto_corta(TXT_BODY, TV_S(l, l->canais[c].nome), r.x + 206, r.y + 14, r.w - 220, f ? 0x0B1020 : UI_BRANCO, 1.0f);
+    {
+      float nx = r.x + 206, nw = r.w - 220;
+      if (tvcfg_favorito(TV_S(l, l->canais[c].chave))) {
+        float sw = ui_texto(TXT_BODY, "★", nx, r.y + 14, f ? 0xC08A00 : 0xF5C542, 1.0f);
+        nx += sw + 10; nw -= sw + 10;
+      }
+      ui_texto_corta(TXT_BODY, TV_S(l, l->canais[c].nome), nx, r.y + 14, nw, f ? 0x0B1020 : UI_BRANCO, 1.0f);
+    }
     if (p) {
       ui_texto_corta(TXT_CAPTION2, tvguia_str(p->titulo), r.x + 206, r.y + 50, r.w - 220, f ? 0x3A4660 : UI_CINZA, 1.0f);
       if (p->fim > p->ini) {
@@ -144,81 +157,81 @@ static void desenharLista(void) {
     if (c == canal) ui_cor((GfxRect){ r.x - 14, r.y + 20, 6, r.h - 40 }, 0.5f, UI_AZUL_CLARO, 1.0f);
   }
   {
-    const int t[] = { UI_K_OK, UI_K_LR, UI_K_BACK };
-    const char *r[] = { T("Ver"), T("Grupo"), T("Cerrar") };
+    const int t[] = { UI_K_OK, UI_K_LR, UI_K_C };
+    const char *r[] = { T("Ver"), T("Grupo"), T("Favorito") };
     ui_teclas(LST_W - 40, 1010, t, r, 3, 0.9f);
   }
 }
 
 static void desenharBarra(void) {
   const TvLista *l = L();
-  int pr, nOp;
-  const TvProg *p;
-  float a, y0 = 700, x = 300;
-  char b[300], hf[64], dia[32];
+  int pr, nOp, navegando, vivo = 0;
+  const TvProg *p, *q = NULL;
+  float a, x = 328, w;
+  char b[600], h1[32], h2[32], dia[32];
   if (!l || canal < 0 || !barraAte) return;
   a = barraOffset || barraInfo ? 1.0f : fminf(1.0f, (float)(barraAte - agoraTk) / 400.0f);
   pr = barraProg();
   p = tvguia_prog(pr);
   nOp = nOpcoes(canal);
-  gfx_veu_css((GfxRect){ 0, 520, 1920, 560 }, 0, 1.3f, 1.0f, 0.95f * a);
-  gfx_veu_css((GfxRect){ 0, 0, 1920, 160 }, 1, 1.4f, 1.0f, 0.6f * a);
-  ui_hora(agoraS, hf, sizeof hf);
-  ui_texto_dir(TXT_HEADLINE, hf, 1840, 48, UI_BRANCO, a);
-  ui_cor((GfxRect){ 80, y0, 180, 108 }, 0.1f, 0xFFFFFF, 0.08f * a);
-  ui_logo(TV_S(l, l->canais[canal].logo), TV_S(l, l->canais[canal].nome), (GfxRect){ 92, y0 + 10, 156, 88 }, a);
-  snprintf(b, sizeof b, "%d", canal + 1);
-  ui_texto_centro(TXT_HEADLINE, b, 170, y0 + 124, UI_BRANCO, a);
-  snprintf(b, sizeof b, "%s", TV_S(l, l->canais[canal].nome));
+  navegando = barraOffset != 0;
+  gfx_veu_css((GfxRect){ 0, 520, 1920, 560 }, 0, 1.2f, 1.0f, 0.92f * a);
+  ui_cor((GfxRect){ 60, 752, 1800, 284 }, 0.06f, 0x1E222C, 0.9f * a);
+  ui_cor((GfxRect){ 100, 786, 200, 112 }, 0.1f, 0x2C3140, a);
+  ui_logo(TV_S(l, l->canais[canal].logo), TV_S(l, l->canais[canal].nome), (GfxRect){ 114, 796, 172, 92 }, a);
+  snprintf(b, sizeof b, "%d   %s", canal + 1, TV_S(l, l->canais[canal].nome));
+  if (nOp > 1) {
+    char o[64];
+    snprintf(o, sizeof o, T("Opción %d de %d"), opcao + 1, nOp);
+    snprintf(b + strlen(b), sizeof b - strlen(b), "   ·   %s", o);
+  }
+  ui_texto_corta(TXT_ROW_TITULO, b, x, 780, 1050, 0xC9C9D6, a);
+  ui_hora(agoraS, h1, sizeof h1);
+  ui_texto_dir(TXT_ROW_TITULO, h1, 1820, 780, 0xC9C9D6, a);
+  if (p) vivo = p->ini <= agoraS && p->fim > agoraS;
   {
-    float w = ui_texto_corta(TXT_CW_TITULO, b, x, y0, 900, 0xDCE6F5, a);
-    if (nOp > 1) {
-      char o[64];
-      float ow;
-      snprintf(o, sizeof o, T("Opción %d/%d"), opcao + 1, nOp);
-      ow = ui_largura(TXT_G20B, o) + 28;
-      ui_cor((GfxRect){ x + w + 20, y0 - 2, ow, 36 }, 0.5f, 0xFFFFFF, 0.14f * a);
-      ui_texto(TXT_G20B, o, x + w + 34, y0 - 2 + (36 - ui_altura(TXT_G20B)) * 0.5f, UI_BRANCO, a);
-    }
+    const char *badge = navegando ? (p && p->ini > agoraS ? T("MÁS TARDE") : T("ANTES")) : T("EN VIVO");
+    float bw = fmaxf(124.0f, ui_largura(TXT_G23B, badge) + 32.0f), tx = x + bw + 14;
+    ui_cor((GfxRect){ x, 824, bw, 36 }, 0.2f, navegando ? 0x4A5060 : UI_VERMELHO, a);
+    ui_texto_centro(TXT_G23B, badge, x + bw * 0.5f, 824 + (36 - ui_altura(TXT_G23B)) * 0.5f, UI_BRANCO, a);
+    b[0] = 0;
+    if (video_pronto() && video_altura() > 0) snprintf(b, sizeof b, "%dp", video_altura());
+    if (tvcfg_favorito(TV_S(l, l->canais[canal].chave))) snprintf(b + strlen(b), sizeof b - strlen(b), "%s★ %s", b[0] ? "   ·   " : "", T("Favorito"));
+    if (b[0]) ui_texto(TXT_G23B, b, tx, 824 + (36 - ui_altura(TXT_G23B)) * 0.5f, 0xA9A9B8, a);
   }
   if (p) {
-    int vivo = p->ini <= agoraS && p->fim > agoraS;
-    float wt;
-    const char *rot = barraOffset < 0 ? T("Antes") : barraOffset > 0 ? (p->ini > agoraS ? T("Más tarde") : T("Ahora")) : (vivo ? T("Ahora") : T("A continuación"));
-    ui_texto(TXT_G20B, rot, x, y0 + 46, barraOffset ? 0xF5C542 : UI_AZUL_CLARO, a);
-    wt = ui_texto_corta(TXT_PLR_TITULO, tvguia_str(p->titulo), x, y0 + 72, 1300, UI_BRANCO, a);
-    if (avisoMarcado(canal, pr)) gfx_icone((GfxRect){ x + wt + 20, y0 + 90, 36, 36 }, "aj_bell", 0.48f, 0.77f, 1.0f, a);
-    ui_hora_faixa(p->ini, p->fim, hf, sizeof hf);
+    w = ui_texto_corta(TXT_TITULO3, tvguia_str(p->titulo), x, 866, 1250, UI_BRANCO, a);
+    if (avisoMarcado(canal, pr)) gfx_icone((GfxRect){ x + w + 18, 878, 34, 34 }, "aj_bell", 0.48f, 0.77f, 1.0f, a);
+    ui_hora(p->ini, h1, sizeof h1);
+    ui_hora(p->fim, h2, sizeof h2);
+    ui_texto_dir(TXT_CALLOUT, h1, 300, 970, 0xC9C9D6, a);
+    ui_texto(TXT_CALLOUT, h2, 1696, 970, 0xC9C9D6, a);
+    ui_cor((GfxRect){ x, 984, 1350, 6 }, 0.5f, 0x5A5A66, 0.8f * a);
+    if (!navegando && vivo) ui_cor((GfxRect){ x, 984, 1350.0f * (float)(agoraS - p->ini) / (float)(p->fim - p->ini), 6 }, 0.5f, 0xFFFFFF, a);
+    else if (p->fim <= agoraS) ui_cor((GfxRect){ x, 984, 1350, 6 }, 0.5f, 0xFFFFFF, a);
+    q = tvguia_prog(pr + 1);
+    if (q && q->canal != p->canal) q = NULL;
+  } else ui_texto_corta(TXT_TITULO3, TV_S(l, l->canais[canal].nome), x, 866, 1250, UI_BRANCO, a);
+  if (navegando && p) {
+    char hf[64];
     ui_dia(p->ini, dia, sizeof dia);
-    snprintf(b, sizeof b, "%s · %s", dia, hf);
-    ui_texto(TXT_DET_META, b, x, y0 + 148, UI_CINZA, a);
-    if (vivo) ui_progresso((GfxRect){ x + 360, y0 + 160, 520, 6 }, (float)(agoraS - p->ini) / (float)(p->fim - p->ini), a);
-    if (tvguia_str(p->sub)[0]) ui_texto_corta(TXT_G22M, tvguia_str(p->sub), x, y0 + 190, 1300, 0xDCE6F5, a);
-    if (barraInfo || barraOffset) ui_bloco(TXT_CAPTION, tvguia_str(p->desc), x, y0 + (tvguia_str(p->sub)[0] ? 226 : 192), 1300, 31, barraInfo ? 4 : 2, UI_CINZA, a);
-    if (!barraOffset) {
-      const TvProg *q = tvguia_prog(pr + 1);
-      if (q && q->canal == p->canal) {
-        char h2[32];
-        ui_hora(q->ini, h2, sizeof h2);
-        snprintf(b, sizeof b, "%s  %s  ·  %s", T("Después"), h2, tvguia_str(q->titulo));
-        ui_texto_corta(TXT_CAPTION, b, 1640 - 700, y0 + 148, 700, UI_APAGADO, a);
-      }
-    }
-  } else {
-    ui_texto(TXT_PLR_TITULO, TV_S(l, l->canais[canal].nome), x, y0 + 60, UI_BRANCO, a);
-    ui_texto(TXT_DET_META, T("Sin información de programación"), x, y0 + 136, UI_CINZA, a);
-  }
-  {
-    int t[6];
-    const char *r[6];
-    int n = 0;
-    t[n] = UI_K_OK2; r[n++] = T("Canales");
-    t[n] = UI_K_LR; r[n++] = T("Programas");
-    if (p && p->ini > agoraS) { t[n] = UI_K_A; r[n++] = T("Aviso"); }
-    if (nOp > 1) { t[n] = UI_K_RWFF; r[n++] = T("Opción"); }
-    t[n] = UI_K_INFO; r[n++] = T("Detalles");
-    t[n] = UI_K_GUIDE; r[n++] = T("Guía");
-    ui_teclas(1840, 1010, t, r, n, 0.9f * a);
+    ui_hora_faixa(p->ini, p->fim, hf, sizeof hf);
+    snprintf(b, sizeof b, "%s  ·  %s", dia, hf);
+    if (avisoMarcado(canal, pr)) snprintf(b + strlen(b), sizeof b - strlen(b), "  ·  %s", T("Con aviso"));
+    ui_texto_corta(TXT_PLR_CORPO, b, x, 928, 1350, 0xA9A9B8, a);
+  } else if (q) {
+    ui_hora(q->ini, h1, sizeof h1);
+    snprintf(b, sizeof b, "%s:  %s  ·  %s", T("A continuación"), tvguia_str(q->titulo), h1);
+    ui_texto_corta(TXT_PLR_CORPO, b, x, 928, 1350, 0xA9A9B8, a);
+  } else if (!p) ui_texto_corta(TXT_PLR_CORPO, T("Sin información de programación"), x, 928, 1350, 0xA9A9B8, a);
+  else ui_texto_corta(TXT_PLR_CORPO, tvlista_canal_grupo(canal), x, 928, 1350, 0xA9A9B8, a);
+  if (p && (barraInfo || navegando)) {
+    const char *d = tvguia_str(p->desc), *sub = tvguia_str(p->sub);
+    float y = 600;
+    if (!d[0] && !sub[0]) return;
+    ui_cor((GfxRect){ 60, 580, 1800, 160 }, 0.08f, 0x1E222C, 0.85f * a);
+    if (sub[0]) { ui_texto_corta(TXT_CW_TITULO, sub, 100, y, 1720, UI_BRANCO, a); y += 40; }
+    ui_bloco(TXT_DET_SIN, d, 100, y, 1720, 36, sub[0] ? 2 : 3, 0xDCE0EA, a);
   }
 }
 
@@ -226,27 +239,10 @@ static void playerDesenhar(void) {
   const TvLista *l = L();
   ui_cor((GfxRect){ 0, 0, 1920, 1080 }, 0.0f, 0x000000, 1.0f);
   if (!semSinal && modoVideo == MV_CHEIO) gfx_furo((GfxRect){ 0, 0, 1920, 1080 });
-  if (l && canal >= 0 && !semSinal && !prontoEm) {
-    ui_logo(TV_S(l, l->canais[canal].logo), TV_S(l, l->canais[canal].nome), (GfxRect){ 760, 380, 400, 220 }, 0.5f);
-    ui_spinner(960, 680, 32, 1.0f);
-    if (agoraTk - tocouEm > 5000) {
-      char b[96];
-      snprintf(b, sizeof b, T("Conectando… opción %d de %d"), opcao + 1, nOpcoes(canal));
-      ui_texto_centro(TXT_CAPTION, b, 960, 740, UI_CINZA, 1.0f);
-    }
-    if (!barraAte && !listaAberta) {
-      char b[260];
-      snprintf(b, sizeof b, "%d  ·  %s", canal + 1, TV_S(l, l->canais[canal].nome));
-      ui_texto_centro(TXT_CW_TITULO, b, 960, 320, UI_BRANCO, 1.0f);
-    }
-  }
+  if (l && canal >= 0 && !semSinal && !prontoEm) ui_spinner(960, 540, 36, 1.0f);
   if (l && canal >= 0 && semSinal) {
-    const int t[] = { UI_K_OK, UI_K_RWFF, UI_K_CH };
-    const char *r[] = { T("Reintentar"), T("Opción"), T("Cambiar canal") };
-    ui_logo(TV_S(l, l->canais[canal].logo), TV_S(l, l->canais[canal].nome), (GfxRect){ 760, 300, 400, 200 }, 0.6f);
-    ui_texto_centro(TXT_HEADLINE, T("Este canal no está disponible"), 960, 540, UI_BRANCO, 1.0f);
-    ui_texto_centro(TXT_CAPTION, T("Probamos todas sus opciones sin éxito."), 960, 600, UI_CINZA, 1.0f);
-    ui_teclas(960 + ui_teclas_largura(t, r, 3) * 0.5f, 680, t, r, 3, 1.0f);
+    ui_texto_centro(TXT_HEADLINE, T("Este canal no está disponible"), 960, 470, UI_BRANCO, 1.0f);
+    ui_texto_centro(TXT_PLR_CORPO, T("Probamos todas sus opciones sin éxito."), 960, 530, UI_CINZA, 1.0f);
   }
   desenharBarra();
   if (listaAberta) desenharLista();

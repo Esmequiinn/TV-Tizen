@@ -37,6 +37,7 @@ void tvcfg_carregar(void) {
       else if (k == 4 && !strncmp(p, "tmdb", 4)) copiar(tvcfg.tmdb, sizeof tvcfg.tmdb, val, v);
       else if (k == 6 && !strncmp(p, "idioma", 6)) tvcfg.idioma = atoi(val);
       else if (k == 3 && !strncmp(p, "h12", 3)) tvcfg.h12 = atoi(val);
+      else if (k == 7 && !strncmp(p, "aspecto", 7)) tvcfg.aspecto = atoi(val);
       else if (k == 6 && !strncmp(p, "ultimo", 6)) copiar(tvcfg.ultimo, sizeof tvcfg.ultimo, val, v);
       else if (k == 8 && !strncmp(p, "anterior", 8)) copiar(tvcfg.anterior, sizeof tvcfg.anterior, val, v);
       else if (k == 5 && !strncmp(p, "grupo", 5)) copiar(tvcfg.grupo, sizeof tvcfg.grupo, val, v);
@@ -52,14 +53,80 @@ void tvcfg_salvar(void) {
   size_t n = sizeof tvcfg + 256;
   char *b = malloc(n);
   if (!b) return;
-  snprintf(b, n, "lista=%s\nepg=%s\ntmdb=%s\nidioma=%d\nh12=%d\nultimo=%s\nanterior=%s\ngrupo=%s\n",
-           tvcfg.lista, tvcfg.epg, tvcfg.tmdb, tvcfg.idioma, tvcfg.h12, tvcfg.ultimo, tvcfg.anterior, tvcfg.grupo);
+  snprintf(b, n, "lista=%s\nepg=%s\ntmdb=%s\nidioma=%d\nh12=%d\naspecto=%d\nultimo=%s\nanterior=%s\ngrupo=%s\n",
+           tvcfg.lista, tvcfg.epg, tvcfg.tmdb, tvcfg.idioma, tvcfg.h12, tvcfg.aspecto, tvcfg.ultimo, tvcfg.anterior, tvcfg.grupo);
   dados_gravar("tv.cfg", b);
   free(b);
 }
 
 int tvcfg_idioma(void) { return tvcfg.idioma; }
 int tvcfg_relogio_12h(void) { return tvcfg.h12; }
+
+#define TV_FAV_MAX 1000
+static char *favs[TV_FAV_MAX];
+static int nFavs, favsLidos;
+
+static void favsLer(void) {
+  char *t, *p;
+  if (favsLidos) return;
+  favsLidos = 1;
+  t = dados_ler("favoritos.txt");
+  if (!t) return;
+  for (p = t; *p && nFavs < TV_FAV_MAX;) {
+    char *fim = strchr(p, '\n');
+    if (fim) *fim = 0;
+    if (*p) favs[nFavs++] = strdup(p);
+    if (!fim) break;
+    p = fim + 1;
+  }
+  free(t);
+}
+
+static void favsGravar(void) {
+  size_t cap = 16, u = 0;
+  char *b;
+  int i;
+  for (i = 0; i < nFavs; i++) cap += strlen(favs[i]) + 1;
+  b = malloc(cap);
+  if (!b) return;
+  b[0] = 0;
+  for (i = 0; i < nFavs; i++) u += (size_t)snprintf(b + u, cap - u, "%s\n", favs[i]);
+  dados_gravar("favoritos.txt", b);
+  free(b);
+}
+
+int tvcfg_favorito(const char *chave) {
+  int i;
+  favsLer();
+  if (!chave || !*chave) return 0;
+  for (i = 0; i < nFavs; i++) if (!strcmp(favs[i], chave)) return 1;
+  return 0;
+}
+
+int tvcfg_favoritos_n(void) {
+  favsLer();
+  return nFavs;
+}
+
+int tvcfg_favorito_alternar(const char *chave) {
+  int i;
+  favsLer();
+  if (!chave || !*chave) return 0;
+  for (i = 0; i < nFavs; i++)
+    if (!strcmp(favs[i], chave)) {
+      free(favs[i]);
+      memmove(&favs[i], &favs[i + 1], sizeof favs[0] * (size_t)(nFavs - i - 1));
+      nFavs--;
+      favsGravar();
+      return 0;
+    }
+  if (nFavs >= TV_FAV_MAX) return 0;
+  favs[nFavs] = strdup(chave);
+  if (!favs[nFavs]) return 0;
+  nFavs++;
+  favsGravar();
+  return 1;
+}
 
 static int campos(char *linha, char **c, int max) {
   int k = 0;

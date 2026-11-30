@@ -283,6 +283,8 @@ int    video_terminou(void); // 1 depois do fim de fluxo (endOfStream) da fonte 
 // "interrompido: ResourceConflict" do host). Pegajoso ate o fim da sessao.
 int    video_conflito_recurso(void);
 #ifdef NV_TPK
+void   video_tpk_suspender(int s);
+int    video_tpk_suspenso(void);
 void   video_tpk_log_host(const char *linha);   // tpk.c repassa cada linha do host
 int    video_tpk_codec_recusado(const char *codecId);  // #313: DTS/TrueHD/MLP, que a Samsung nao toca
 // Zoom/recorte do plano de video (ROI), experimental (#241): liga/desliga em
