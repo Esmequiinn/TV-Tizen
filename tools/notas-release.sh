@@ -39,7 +39,7 @@ while IFS= read -r -d $'\x1e' c; do
     fi
   done < <(printf '%s\n' "$c")
   [ "$explicitos" = 1 ] && continue
-  case "$subj" in README*|Readme*|Docs*|CI*|Build:*|"Merge "*) continue ;; esac
+  case "$subj" in *README*|*Readme*|Docs*|CI*|Build:*|"Merge "*) continue ;; esac
   agregar "$(categoria "$subj")" "$subj"
 done < <(git log --no-merges --format='%s%n%b%x1e' "$RANGO")
 
