@@ -112,12 +112,11 @@ static void inicioAtualizar(float dt) {
   if (gTopo < 0) gTopo = 0;
   gTopoAnim += ((float)gTopo - gTopoAnim) * fminf(1.0f, dt * 16.0f);
   if (fabsf((float)gTopo - gTopoAnim) < 0.01f) gTopoAnim = (float)gTopo;
-  if (naGuia() && agoraTk - gMexeuEm > 650 && modal < 0) {
-    int c = filtro[gSel];
-    if (c != previaUltimo) {
-      previaUltimo = c;
-      tocarCanal(c, c == canal ? opcao : 0, MV_PREVIA);
-    }
+  if (naGuia() && modal < 0 && modoVideo == MV_NADA && !retomarVideo && previaUltimo < 0) {
+    int c = canal >= 0 ? canal : tvlista_canal_por_chave(tvcfg.ultimo);
+    if (c < 0) c = filtro[gSel];
+    previaUltimo = c;
+    tocarCanal(c, c == canal ? opcao : 0, MV_PREVIA);
   }
   if (!naGuia()) previaUltimo = -1;
 }
@@ -130,8 +129,14 @@ static void sairDaGuia(void) {
 }
 
 static void entrarNaGuia(void) {
+  int c = canal >= 0 ? canal : tvlista_canal_por_chave(tvcfg.ultimo);
   zona = ZONA_GUIA;
   if (!nFiltro) return;
+  if (c >= 0) {
+    guiaFocarCanal(c);
+    gMexeuEm = agoraTk;
+    return;
+  }
   if (gSel >= nFiltro) gSel = 0;
   gTempo = agoraS;
   gIni = agoraS / 1800 * 1800;
@@ -186,8 +191,13 @@ static void inicioEvento(SDL_Keycode k) {
       gProg = nFiltro ? progAtual(filtro[gSel], gTempo) : -1;
     }
     else if (k == SDLK_RETURN && nFiltro) {
-      if (p && p->ini > agoraS) avisoAlternar(filtro[gSel], gProg);
-      else irPlayer(filtro[gSel], filtro[gSel] == canal ? opcao : 0);
+      int c = filtro[gSel];
+      if (p && p->ini > agoraS) avisoAlternar(c, gProg);
+      else if (c == canal && modoVideo == MV_PREVIA && !semSinal) irPlayer(c, opcao);
+      else {
+        previaUltimo = c;
+        tocarCanal(c, 0, MV_PREVIA);
+      }
     } else if (k == K_LISTA && nFiltro) { irPlayer(filtro[gSel], 0); listaAberta = 1; listaSel = gSel; }
     else if (k == SDLK_AC_BACK || k == SDLK_ESCAPE) {
       if (nFil) sairDaGuia();
@@ -358,29 +368,45 @@ static void desenharPreviaInfo(void) {
   int c, num;
   const TvProg *p;
   char b[300], hf[64], dia[32];
-  float x = 900, y = 60;
+  float x = 900, y = 60, tw = 940;
+  const char *poster = NULL;
   if (!l || !nFiltro) return;
   c = filtro[gSel];
   num = c + 1;
   p = tvguia_prog(gProg);
   ui_cor((GfxRect){ janelaPrevia.x - 2, janelaPrevia.y - 2, janelaPrevia.w + 4, janelaPrevia.h + 4 }, 0.04f, 0x000000, 1.0f);
-  if (modoVideo == MV_PREVIA && canal == c && !semSinal) {
+  if (modoVideo == MV_PREVIA && canal >= 0 && !semSinal) {
     gfx_furo_raio(janelaPrevia, 0.04f);
-    if (!prontoEm) {
-      ui_spinner(janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h * 0.5f, 30, 1.0f);
+    if (!prontoEm) ui_spinner(janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h * 0.5f, 30, 1.0f);
+    if (canal != c) {
+      float w;
+      snprintf(b, sizeof b, "%d  ·  %s", canal + 1, TV_S(l, l->canais[canal].nome));
+      w = fminf(ui_largura(TXT_G22M, b), janelaPrevia.w - 80) + 40;
+      ui_cor((GfxRect){ janelaPrevia.x + 16, janelaPrevia.y + janelaPrevia.h - 58, w, 42 }, 0.5f, 0x000000, 0.7f);
+      ui_texto_corta(TXT_G22M, b, janelaPrevia.x + 36, janelaPrevia.y + janelaPrevia.h - 58 + (42 - ui_altura(TXT_G22M)) * 0.5f, janelaPrevia.w - 80, UI_BRANCO, 1.0f);
     }
   } else {
+    int pc = canal >= 0 ? canal : c;
     ui_cor(janelaPrevia, 0.04f, 0x0E1628, 1.0f);
-    ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome),
+    ui_logo(TV_S(l, l->canais[pc].logo), TV_S(l, l->canais[pc].nome),
             (GfxRect){ janelaPrevia.x + 214, janelaPrevia.y + 110, 340, 200 }, 0.8f);
-    if (semSinal && canal == c) ui_texto_centro(TXT_CAPTION, T("Sin señal en este canal"), janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h - 60, UI_CINZA, 1.0f);
+    if (semSinal) ui_texto_centro(TXT_CAPTION, T("Sin señal en este canal"), janelaPrevia.x + janelaPrevia.w * 0.5f, janelaPrevia.y + janelaPrevia.h - 60, UI_CINZA, 1.0f);
+  }
+  if (p) {
+    const char *fundo = NULL;
+    if (!p->futebol) tvtmdb_arte(tvguia_str(p->titulo), &poster, &fundo);
+    if (!poster && tvguia_str(p->icone)[0]) poster = tvguia_str(p->icone);
+    if (poster) {
+      GfxRect pr = { 1620, 56, 220, 330 };
+      if (ui_imagem(pr, poster, 0.05f, 1.0f)) tw = 690;
+    }
   }
   ui_logo(TV_S(l, l->canais[c].logo), TV_S(l, l->canais[c].nome), (GfxRect){ x, y, 110, 62 }, 1.0f);
   snprintf(b, sizeof b, "%d  ·  %s", num, TV_S(l, l->canais[c].nome));
-  ui_texto_corta(TXT_CW_TITULO, b, x + 130, y + 14, 800, 0xDCE6F5, 1.0f);
+  ui_texto_corta(TXT_CW_TITULO, b, x + 130, y + 14, tw - 140, 0xDCE6F5, 1.0f);
   y += 92;
   if (p) {
-    ui_texto_corta(TXT_TITULO3, tvguia_str(p->titulo), x, y, 940, UI_BRANCO, 1.0f);
+    ui_texto_corta(TXT_TITULO3, tvguia_str(p->titulo), x, y, tw, UI_BRANCO, 1.0f);
     y += 70;
     ui_hora_faixa(p->ini, p->fim, hf, sizeof hf);
     ui_dia(p->ini, dia, sizeof dia);
@@ -388,7 +414,7 @@ static void desenharPreviaInfo(void) {
       snprintf(b, sizeof b, T("%s · %s · quedan %d min"), dia, hf, (int)((p->fim - agoraS + 59) / 60));
     else snprintf(b, sizeof b, "%s · %s", dia, hf);
     {
-      float w = ui_texto(TXT_DET_META, b, x, y, UI_CINZA, 1.0f);
+      float w = ui_texto_corta(TXT_DET_META, b, x, y, tw, UI_CINZA, 1.0f);
       if (avisoMarcado(c, gProg)) gfx_icone((GfxRect){ x + w + 16, y + 1, 28, 28 }, "aj_bell", 0.48f, 0.77f, 1.0f, 1.0f);
       if (p->futebol) ui_texto(TXT_G20B, T("FÚTBOL"), x + w + (avisoMarcado(c, gProg) ? 60 : 18), y + 3, 0x6EE7A8, 1.0f);
     }
@@ -397,10 +423,10 @@ static void desenharPreviaInfo(void) {
       ui_progresso((GfxRect){ x, y, 420, 6 }, (float)(agoraS - p->ini) / (float)(p->fim - p->ini), 1.0f);
       y += 26;
     }
-    if (tvguia_str(p->sub)[0]) { ui_texto_corta(TXT_G22M, tvguia_str(p->sub), x, y, 940, 0xDCE6F5, 1.0f); y += 36; }
-    ui_bloco(TXT_CAPTION, tvguia_str(p->desc), x, y, 940, 31, p->sub && tvguia_str(p->sub)[0] ? 3 : 4, UI_CINZA, 1.0f);
+    if (tvguia_str(p->sub)[0]) { ui_texto_corta(TXT_G22M, tvguia_str(p->sub), x, y, tw, 0xDCE6F5, 1.0f); y += 36; }
+    ui_bloco(TXT_CAPTION, tvguia_str(p->desc), x, y, tw, 31, tvguia_str(p->sub)[0] ? 3 : 4, UI_CINZA, 1.0f);
   } else {
-    ui_texto(TXT_TITULO3, TV_S(l, l->canais[c].nome), x, y, UI_BRANCO, 1.0f);
+    ui_texto_corta(TXT_TITULO3, TV_S(l, l->canais[c].nome), x, y, tw, UI_BRANCO, 1.0f);
     ui_texto(TXT_DET_META, l->canais[c].epg >= 0 ? T("Sin programación en este horario") : T("Sin guía para este canal"), x, y + 70, UI_CINZA, 1.0f);
   }
   {
@@ -408,10 +434,11 @@ static void desenharPreviaInfo(void) {
     const char *r[4];
     int n = 0;
     if (p && p->ini > agoraS) { t[n] = UI_K_OK; r[n++] = T("Avisarme"); }
+    else if (c == canal && modoVideo == MV_PREVIA && !semSinal) { t[n] = UI_K_OK; r[n++] = T("Pantalla completa"); }
     else { t[n] = UI_K_OK; r[n++] = T("Ver"); }
     t[n] = UI_K_C; r[n++] = T("Favorito");
     t[n] = UI_K_D; r[n++] = T("Grupo");
-    t[n] = UI_K_GUIDE; r[n++] = T("Pantalla completa");
+    if (!(c == canal && modoVideo == MV_PREVIA)) { t[n] = UI_K_GUIDE; r[n++] = T("Pantalla completa"); }
     ui_teclas(1840, 448, t, r, n, 0.9f);
   }
 }

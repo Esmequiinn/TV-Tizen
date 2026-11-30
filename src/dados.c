@@ -545,7 +545,7 @@ static int gravarInterno(const char *nome, const char *conteudo, int leve) {
   if (n && fwrite(conteudo, 1, n, f) != n) { fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0; }
   // Progress must survive power loss, including the directory entry rename.
 #ifndef __EMSCRIPTEN__
-  int durable = !strcmp(nome, "progresso.txt");
+  int durable = !strcmp(nome, "progresso.txt") || !strcmp(nome, "tv.cfg") || !strcmp(nome, "favoritos.txt");
   if (durable && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {
     fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0;
   }

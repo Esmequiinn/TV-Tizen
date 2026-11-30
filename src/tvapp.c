@@ -252,7 +252,7 @@ static void tocarCanal(int c, int op, int modo) {
   opcoesTentadas = 0;
   religou = 0;
   semSinal = 0;
-  if (modo == MV_CHEIO) {
+  if (strcmp(tvcfg.ultimo, TV_S(l, l->canais[c].chave))) {
     snprintf(tvcfg.ultimo, sizeof tvcfg.ultimo, "%s", TV_S(l, l->canais[c].chave));
     tvcfg_salvar();
   }
@@ -631,6 +631,8 @@ int app_iniciar(const char *arte) {
 
 int app_quer_sair(void) { return querSair; }
 
+static char chaveAntes[256];
+
 static void listaChegou(void) {
   const TvLista *l = L();
   int i;
@@ -641,7 +643,7 @@ static void listaChegou(void) {
       if (!strcmp(TV_S(l, l->grupos[i]), tvcfg.grupo)) { grupoSel = i; break; }
   reconstruirFiltro();
   if (canal >= 0) {
-    int c = tvlista_canal_por_chave(marcadoChave[0] ? marcadoChave : tvcfg.ultimo);
+    int c = tvlista_canal_por_chave(chaveAntes[0] ? chaveAntes : tvcfg.ultimo);
     canal = c;
     if (c < 0) pararVideo();
   }
@@ -650,9 +652,10 @@ static void listaChegou(void) {
   if (gSel >= nFiltro) gSel = 0;
   if (!listaJaCarregou) {
     listaJaCarregou = 1;
-    if (tela == TELA_INICIO && !nFil) {
+    if (tela == TELA_INICIO && modal < 0) {
       int c = tvlista_canal_por_chave(tvcfg.ultimo);
-      if (c >= 0) guiaFocarCanal(c);
+      if (c < 0 && l && l->nCanais) c = 0;
+      if (c >= 0) irPlayer(c, 0);
     }
   }
 }
@@ -661,6 +664,8 @@ void app_atualizar(float dt, Uint32 agora) {
   int i;
   agoraTk = agora;
   agoraS = (long long)time(NULL);
+  chaveAntes[0] = 0;
+  if (canal >= 0 && L()) snprintf(chaveAntes, sizeof chaveAntes, "%s", tvlista_canal_chave(canal));
   if (tvlista_bombear()) listaChegou();
   if (tvguia_bombear()) precisaMapear = 1;
   if (precisaMapear && L()) {
