@@ -26,6 +26,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Stamp version
         run: |
@@ -85,11 +87,14 @@ jobs:
           path: build/tpk/*.tpk
           if-no-files-found: error
 
+      - name: Release notes
+        run: bash tools/notas-release.sh "$TV_VERSAO" TV > notas.md && cat notas.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "v$TV_VERSAO" build/tpk/*.tpk build/tpk/libnuvio-$TV_VERSAO-tpk-arm.so build/tpk/libnuvio-$TV_VERSAO-tpk40-arm.so \
             --title "TV $TV_VERSAO" \
-            --notes "NuvioTpk40: teles 2018-2020 (Tizen 4 a 5.5). NuvioTpk: teles 2024 en adelante (Tizen 8 y 9). La primera vez se instala con Apps2Samsung; después la app se actualiza sola." \
+            --notes-file notas.md \
             --target "${{ github.sha }}" --latest
