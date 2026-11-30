@@ -31,7 +31,6 @@ while IFS= read -r -d $'\x1e' c; do
   c="${c#$'\n'}"
   subj=$(printf '%s\n' "$c" | head -1)
   [ -n "$subj" ] || continue
-  case "$subj" in README*|Readme*|Docs*|CI*|Build:*|"Merge "*) continue ;; esac
   explicitos=0
   while IFS= read -r l; do
     if [[ "$l" =~ ^-?[[:space:]]*(Agregado|Mejorado|Arreglado|Quitado|Cambios):[[:space:]]*(.+)$ ]]; then
@@ -40,6 +39,7 @@ while IFS= read -r -d $'\x1e' c; do
     fi
   done < <(printf '%s\n' "$c")
   [ "$explicitos" = 1 ] && continue
+  case "$subj" in README*|Readme*|Docs*|CI*|Build:*|"Merge "*) continue ;; esac
   agregar "$(categoria "$subj")" "$subj"
 done < <(git log --no-merges --format='%s%n%b%x1e' "$RANGO")
 
