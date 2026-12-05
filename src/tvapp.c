@@ -31,7 +31,7 @@ static int querSair;
 static Uint32 agoraTk;
 static long long agoraS;
 
-static int canal = -1, opcao, viaProxy, tentouDireto, opcoesTentadas, religou, semSinal, modoVideo;
+static int canal = -1, opcao, viaProxy, naPrimeira = 1, tentouDireto, opcoesTentadas, religou, semSinal, modoVideo;
 static Uint32 tocouEm, prontoEm;
 static GfxRect janelaPrevia = { 80, 56, 768, 432 };
 static char marcadoChave[256], marcadoTitulo[240];
@@ -214,7 +214,36 @@ static void aplicarJanela(void) {
   else if (modoVideo == MV_PREVIA) video_janela((int)janelaPrevia.x, (int)janelaPrevia.y, (int)janelaPrevia.w, (int)janelaPrevia.h);
 }
 
-static void iniciarOpcao(int proxy) {
+#define VIA_N 512
+static unsigned viaHash[VIA_N];
+static signed char viaBoa[VIA_N];
+
+static unsigned hashVia(const char *u) {
+  unsigned h = 2166136261u;
+  for (; *u; u++) { h ^= (unsigned char)*u; h *= 16777619u; }
+  return h ? h : 1;
+}
+
+static int ehListaHls(const char *url) {
+  size_t n = strcspn(url, "?#");
+  const char *p = strstr(url, ".m3u8");
+  return p && (size_t)(p - url) < n;
+}
+
+static int proxyPrimeiro(const char *url, const char *cab) {
+  unsigned h = hashVia(url), i = h % VIA_N;
+  if (viaHash[i] == h) return viaBoa[i];
+  return !(ehListaHls(url) && !(cab && *cab));
+}
+
+static void lembrarVia(const char *url, int proxy) {
+  unsigned h = hashVia(url), i = h % VIA_N;
+  viaHash[i] = h;
+  viaBoa[i] = (signed char)proxy;
+}
+
+static void iniciarOpcao(int primeira) {
+  int proxy;
   const TvLista *l = L();
   const TvCanal *k;
   const TvOpcao *o;
@@ -229,6 +258,8 @@ static void iniciarOpcao(int proxy) {
   url = TV_S(l, o->url);
   cab = TV_S(l, o->cab);
   alvo = url;
+  naPrimeira = primeira;
+  proxy = proxyPrimeiro(url, cab) ? primeira : !primeira;
   video_definir_cabecalhos(cab);
   video_definir_reconexao(0);
   video_definir_modo_live(0);
@@ -347,10 +378,10 @@ static void proximaTentativa(void) {
   char b[96];
   if (prontoEm && religou < 2) {
     religou++;
-    iniciarOpcao(viaProxy);
+    iniciarOpcao(naPrimeira);
     return;
   }
-  if (viaProxy && !tentouDireto) {
+  if (naPrimeira && !tentouDireto) {
     tentouDireto = 1;
     iniciarOpcao(0);
     return;
@@ -381,7 +412,12 @@ static void vigiarVideo(void) {
     aspH = video_altura();
     aplicarAspecto();
   }
-  if (video_pronto() && !prontoEm) prontoEm = agoraTk;
+  if (video_pronto() && !prontoEm) {
+    const TvLista *l = L();
+    prontoEm = agoraTk;
+    if (l && canal >= 0 && canal < l->nCanais && opcao < l->canais[canal].nOp)
+      lembrarVia(TV_S(l, l->ops[l->canais[canal].op0 + opcao].url), viaProxy);
+  }
   if (prontoEm && agoraTk - prontoEm > 30000) religou = 0;
   if (video_falhou() || video_terminou()) falhou = 1;
   else if (!prontoEm && agoraTk - tocouEm > 16000) falhou = 1;

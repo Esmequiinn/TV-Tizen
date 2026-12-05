@@ -518,10 +518,15 @@ static PxFluxo *pxFluxoPegar(PxConexao *c, const char *lista, const char *cabs) 
 }
 
 static uint64_t pxCursorInicio(const PxFluxo *f) {
-  uint64_t ini = f->fim;
+  uint64_t ini = f->fim, um = f->fim, dois = f->fim;
   unsigned n = f->nSegmentos < 64 ? f->nSegmentos : 64;
-  for (unsigned i = 0; i < n; i++)
-    if (f->segmentos[i] >= f->inicio && f->segmentos[i] < ini) ini = f->segmentos[i];
+  for (unsigned i = 0; i < n; i++) {
+    uint64_t s = f->segmentos[i];
+    if (s < f->inicio || s >= f->fim) continue;
+    if (um == f->fim || s > um) { dois = um; um = s; }
+    else if (dois == f->fim || s > dois) dois = s;
+  }
+  ini = dois != f->fim ? dois : um;
   // Um segmento pode exceder o buffer. Ainda ha TS alinhado disponivel;
   // o leitor repoe PAT/PMT e o decoder reencontra o proximo quadro chave.
   return ini == f->fim ? f->inicio : ini;
