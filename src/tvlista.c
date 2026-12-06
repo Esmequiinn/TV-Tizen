@@ -407,7 +407,7 @@ static Montagem *montagemNova(void) {
 static void injetarStreamtp(TvLista *L) {
   const char *ids[8];
   TvOpcao *no;
-  int extra = 0, i, w = 0, cabOff = -1;
+  int extra = 0, i, w = 0;
   for (i = 0; i < L->nCanais; i++) extra += tvstreamtp_ids(TV_S(L, L->canais[i].nomeNorm), ids, 8);
   if (!extra) return;
   no = malloc(sizeof(TvOpcao) * (size_t)(L->nOps + extra));
@@ -416,11 +416,8 @@ static void injetarStreamtp(TvLista *L) {
     TvCanal *k = &L->canais[i];
     int n = tvstreamtp_ids(TV_S(L, k->nomeNorm), ids, 8), j, novo = w;
     for (j = 0; j < n; j++) {
-      char u[48];
-      snprintf(u, sizeof u, "stp:%s", ids[j]);
-      if (cabOff < 0) cabOff = arenaStr(L, tvstreamtp_cab());
-      no[w].url = arenaStr(L, u);
-      no[w].cab = cabOff;
+      no[w].url = arenaStr(L, ids[j]);
+      no[w].cab = 0;
       w++;
     }
     for (j = 0; j < k->nOp; j++) no[w++] = L->ops[k->op0 + j];

@@ -259,14 +259,14 @@ static void iniciarOpcao(int primeira) {
   url = TV_S(l, o->url);
   cab = TV_S(l, o->cab);
   int esStreamtp = 0;
-  if (!strncmp(url, "stp:", 4)) {
-    const char *real = tvstreamtp_resolver(url + 4);
+  if (tvstreamtp_es(url)) {
+    const char *real = tvstreamtp_resolver(url);
     if (!real) {
       if (opcao + 1 < k->nOp) { opcao++; iniciarOpcao(primeira); return; }
       return;
     }
+    cab = tvstreamtp_cab(url);
     url = real;
-    cab = tvstreamtp_cab();
     esStreamtp = 1;
   }
   alvo = url;
@@ -399,7 +399,7 @@ static int opcaoStreamtp(void) {
   if (!l || canal < 0 || canal >= l->nCanais) return 0;
   k = &l->canais[canal];
   if (opcao < 0 || opcao >= k->nOp) return 0;
-  return !strncmp(TV_S(l, l->ops[k->op0 + opcao].url), "stp:", 4);
+  return tvstreamtp_es(TV_S(l, l->ops[k->op0 + opcao].url));
 }
 static int idStreamtp(char *dst, size_t n) {
   const TvLista *l = L();
@@ -408,7 +408,7 @@ static int idStreamtp(char *dst, size_t n) {
   if (!opcaoStreamtp()) return 0;
   k = &l->canais[canal];
   u = TV_S(l, l->ops[k->op0 + opcao].url);
-  snprintf(dst, n, "%s", u + 4);
+  snprintf(dst, n, "%s", u);
   return 1;
 }
 static void proximaTentativa(void) {
