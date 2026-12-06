@@ -1,6 +1,7 @@
 #include "tvapp.h"
 #include "tvui.h"
 #include "tvcfg.h"
+#include "tvstreamtp.h"
 #include "tvlista.h"
 #include "tvguia.h"
 #include "tvtmdb.h"
@@ -257,6 +258,15 @@ static void iniciarOpcao(int primeira) {
   o = &l->ops[k->op0 + opcao];
   url = TV_S(l, o->url);
   cab = TV_S(l, o->cab);
+  if (!strncmp(url, "stp:", 4)) {
+    const char *real = tvstreamtp_resolver(url + 4);
+    if (!real) {
+      if (opcao + 1 < k->nOp) { opcao++; iniciarOpcao(primeira); return; }
+      return;
+    }
+    url = real;
+    cab = tvstreamtp_cab();
+  }
   alvo = url;
   naPrimeira = primeira;
   proxy = proxyPrimeiro(url, cab) ? primeira : !primeira;

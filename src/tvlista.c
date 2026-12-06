@@ -1,4 +1,5 @@
 #include "tvlista.h"
+#include "tvstreamtp.h"
 #include "tvcfg.h"
 #include "dados.h"
 #include "rede.h"
@@ -402,6 +403,36 @@ static Montagem *montagemNova(void) {
   return M;
 }
 
+
+static void injetarStreamtp(TvLista *L) {
+  const char *ids[8];
+  TvOpcao *no;
+  int extra = 0, i, w = 0, cabOff = -1;
+  for (i = 0; i < L->nCanais; i++) extra += tvstreamtp_ids(TV_S(L, L->canais[i].nomeNorm), ids, 8);
+  if (!extra) return;
+  no = malloc(sizeof(TvOpcao) * (size_t)(L->nOps + extra));
+  if (!no) return;
+  for (i = 0; i < L->nCanais; i++) {
+    TvCanal *k = &L->canais[i];
+    int n = tvstreamtp_ids(TV_S(L, k->nomeNorm), ids, 8), j, novo = w;
+    for (j = 0; j < n; j++) {
+      char u[48];
+      snprintf(u, sizeof u, "stp:%s", ids[j]);
+      if (cabOff < 0) cabOff = arenaStr(L, tvstreamtp_cab());
+      no[w].url = arenaStr(L, u);
+      no[w].cab = cabOff;
+      w++;
+    }
+    for (j = 0; j < k->nOp; j++) no[w++] = L->ops[k->op0 + j];
+    k->op0 = novo;
+    k->nOp += n;
+  }
+  free(L->ops);
+  L->ops = no;
+  L->nOps = w;
+  L->capOps = w;
+}
+
 static TvLista *montagemFim(Montagem *M) {
   TvLista *L = M->L;
   int *cont, i;
@@ -422,6 +453,7 @@ static TvLista *montagemFim(Montagem *M) {
   L->ops = ord;
   L->capOps = L->nOps;
   free(cont);
+  injetarStreamtp(L);
   L->quando = (long long)time(NULL);
 fim:
   free(M->opCanal);
