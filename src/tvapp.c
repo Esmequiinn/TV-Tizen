@@ -106,6 +106,9 @@ static int listaJaCarregou;
 static void tocarCanal(int c, int op, int modo);
 static Uint32 abrirEm;
 static int adiarAbertura;
+static int stpPend;
+static char stpTok[48];
+static Uint32 stpDesde;
 static void pararVideo(void);
 static void reconstruirFiltro(void);
 static void abrirModal(int campo);
@@ -251,6 +254,7 @@ static void iniciarOpcao(int primeira) {
   static char buf[4400], px[4600];
   const char *url, *cab, *alvo;
   abrirEm = 0;
+  stpPend = 0;
   if (!l || canal < 0 || canal >= l->nCanais) return;
   k = &l->canais[canal];
   if (!k->nOp) return;
@@ -260,14 +264,34 @@ static void iniciarOpcao(int primeira) {
   cab = TV_S(l, o->cab);
   int esStreamtp = 0;
   if (tvstreamtp_es(url)) {
-    const char *real = tvstreamtp_resolver(url);
-    if (!real) {
-      if (opcao + 1 < k->nOp) { opcao++; iniciarOpcao(primeira); return; }
+    int st = tvstreamtp_async(url);
+    if (st == 0) {
+      snprintf(stpTok, sizeof stpTok, "%s", url);
+      stpPend = 1;
+      stpDesde = agoraTk;
+      naPrimeira = primeira;
+      video_parar();
+      modoVideo = MV_CHEIO;
+      semSinal = 0;
+      tocouEm = agoraTk;
+      prontoEm = 0;
       return;
     }
-    cab = tvstreamtp_cab(url);
-    url = real;
-    esStreamtp = 1;
+    if (st < 0) {
+      if (opcao + 1 < k->nOp) { opcao++; iniciarOpcao(primeira); return; }
+      semSinal = 1;
+      video_parar();
+      return;
+    }
+    { const char *real = tvstreamtp_cacheado(url);
+      if (!real) {
+        if (opcao + 1 < k->nOp) { opcao++; iniciarOpcao(primeira); return; }
+        return;
+      }
+      cab = tvstreamtp_cab(url);
+      url = real;
+      esStreamtp = 1;
+    }
   }
   alvo = url;
   naPrimeira = primeira;
@@ -414,13 +438,16 @@ static int idStreamtp(char *dst, size_t n) {
 static void proximaTentativa(void) {
   int n = nOpcoes(canal);
   int stp = opcaoStreamtp();
-  char b[96];
-  if (stp && !prontoEm && reintentoStp < 2) {
-    char id[48];
+  char b[96], id[48];
+  int esTgh = idStreamtp(id, sizeof id) && !strncmp(id, "tgh:", 4);
+  if (stp && !esTgh && !prontoEm && reintentoStp < 2) {
     reintentoStp++;
-    if (idStreamtp(id, sizeof id)) tvstreamtp_invalidar(id);
+    tvstreamtp_invalidar(id);
     iniciarOpcao(naPrimeira);
     return;
+  }
+  if (stp && esTgh && !prontoEm) {
+    tvstreamtp_invalidar(id);
   }
   if (prontoEm && religou < 2) {
     religou++;
@@ -449,6 +476,12 @@ static void proximaTentativa(void) {
 
 static void vigiarVideo(void) {
   int falhou = 0;
+  if (stpPend) {
+    int st = tvstreamtp_async(stpTok);
+    if (st == 1) { stpPend = 0; iniciarOpcao(naPrimeira); return; }
+    if (st < 0 || agoraTk - stpDesde > 30000) { stpPend = 0; proximaTentativa(); return; }
+    return;
+  }
   if (canal < 0 || modoVideo == MV_NADA || semSinal || retomarVideo) return;
   if (abrirEm) {
     if ((Sint32)(agoraTk - abrirEm) >= 0) iniciarOpcao(1);

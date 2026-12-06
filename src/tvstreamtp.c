@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
+
+static pthread_mutex_t cacheMx = PTHREAD_MUTEX_INITIALIZER;
 
 #define STP_UA "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
@@ -92,13 +95,17 @@ const char *tvstreamtp_etiqueta(const char *token) {
 }
 
 const char *tvstreamtp_cab(const char *token) {
-  static char cab[420];
+  static char cab[700];
   if (token && !strncmp(token, "tgh:", 4)) {
     int i;
     const char *ref = NULL;
     char origem[160];
-    for (i = 0; i < 64; i++) if (!strcmp(cache[i].tok, token) && cache[i].ref[0]) { ref = cache[i].ref; break; }
-    if (!ref) ref = "https://regionales.saohgdassregions.com/";
+    static char refcopia[256];
+    refcopia[0] = 0;
+    pthread_mutex_lock(&cacheMx);
+    for (i = 0; i < 64; i++) if (!strcmp(cache[i].tok, token) && cache[i].ref[0]) { snprintf(refcopia, sizeof refcopia, "%s", cache[i].ref); break; }
+    pthread_mutex_unlock(&cacheMx);
+    ref = refcopia[0] ? refcopia : "https://regionales.saohgdassregions.com/";
     origem[0] = 0;
     { const char *p = strstr(ref, "://");
       if (p) { const char *b = p + 3, *e = b; while (*e && *e != '/') e++;
@@ -186,7 +193,52 @@ static char *extrairM3u8(char *html) {
 void tvstreamtp_invalidar(const char *token) {
   int i;
   if (!token) return;
-  for (i = 0; i < 64; i++) if (!strcmp(cache[i].tok, token)) { cache[i].tok[0] = 0; return; }
+  pthread_mutex_lock(&cacheMx);
+  for (i = 0; i < 64; i++) if (!strcmp(cache[i].tok, token)) { cache[i].tok[0] = 0; break; }
+  pthread_mutex_unlock(&cacheMx);
+}
+
+const char *tvstreamtp_cacheado(const char *token) {
+  static char u[1024];
+  int i;
+  time_t agora = time(NULL);
+  u[0] = 0;
+  pthread_mutex_lock(&cacheMx);
+  for (i = 0; i < 64; i++)
+    if (!strcmp(cache[i].tok, token) && agora - cache[i].quando < 4 * 3600) { snprintf(u, sizeof u, "%s", cache[i].url); break; }
+  pthread_mutex_unlock(&cacheMx);
+  return u[0] ? u : NULL;
+}
+
+static pthread_t stpWkr;
+static volatile int stpWkrRun, stpWkrDone, stpWkrOk;
+static char stpWkrTok[48];
+
+static void *stpWorker(void *a) {
+  const char *r;
+  (void)a;
+  r = tvstreamtp_resolver(stpWkrTok);
+  stpWkrOk = r ? 1 : 0;
+  stpWkrDone = 1;
+  stpWkrRun = 0;
+  return NULL;
+}
+
+int tvstreamtp_async(const char *token) {
+  if (!tvstreamtp_es(token)) return -1;
+  if (tvstreamtp_cacheado(token)) return 1;
+  if (stpWkrRun) return 0;
+  if (stpWkrDone && !strcmp(stpWkrTok, token)) {
+    stpWkrDone = 0;
+    return stpWkrOk && tvstreamtp_cacheado(token) ? 1 : -1;
+  }
+  stpWkrDone = 0;
+  stpWkrOk = 0;
+  snprintf(stpWkrTok, sizeof stpWkrTok, "%s", token);
+  stpWkrRun = 1;
+  if (pthread_create(&stpWkr, NULL, stpWorker, NULL) != 0) { stpWkrRun = 0; return -1; }
+  pthread_detach(stpWkr);
+  return 0;
 }
 
 static char *resolverStp(const char *id) {
@@ -257,22 +309,22 @@ const char *tvstreamtp_resolver(const char *token) {
   int i, livre = -1;
   time_t agora = time(NULL);
   if (!tvstreamtp_es(token)) return NULL;
-  for (i = 0; i < 64; i++) {
-    if (!cache[i].tok[0]) { if (livre < 0) livre = i; continue; }
-    if (!strcmp(cache[i].tok, token)) {
-      if (agora - cache[i].quando < 4 * 3600) return cache[i].url;
-      livre = i;
-      break;
-    }
-  }
+  { const char *c = tvstreamtp_cacheado(token);
+    if (c) { static char hit[1024]; snprintf(hit, sizeof hit, "%s", c); return hit; } }
   ref[0] = 0;
   m = !strncmp(token, "tgh:", 4) ? resolverTghRef(token + 4, ref, sizeof ref) : resolverStp(token + 4);
   if (!m) return NULL;
+  pthread_mutex_lock(&cacheMx);
+  for (i = 0; i < 64; i++) {
+    if (!cache[i].tok[0]) { if (livre < 0) livre = i; continue; }
+    if (!strcmp(cache[i].tok, token)) { livre = i; break; }
+  }
   if (livre < 0) livre = (int)(agora % 64);
   snprintf(cache[livre].tok, sizeof cache[livre].tok, "%s", token);
   snprintf(cache[livre].url, sizeof cache[livre].url, "%s", m);
   snprintf(cache[livre].ref, sizeof cache[livre].ref, "%s", ref);
   cache[livre].quando = agora;
+  pthread_mutex_unlock(&cacheMx);
   free(m);
   printf("[%s] %s -> %.60s\n", tvstreamtp_etiqueta(token), token + 4, cache[livre].url);
   fflush(stdout);
