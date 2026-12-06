@@ -64,20 +64,32 @@ typedef struct { char tok[48], url[1024], ref[256]; time_t quando; } Cache;
 static Cache cache[64];
 
 int tvstreamtp_ids(const char *norm, const char *ids[], int max) {
-  static char buf[8][48];
+  static char buf[8][56];
+  static const char *srv[] = { "live", "live2", "live3" };
   size_t i;
   int n = 0;
   const char *p;
   if (!norm || !*norm) return 0;
   for (i = 0; i < sizeof MAPA / sizeof MAPA[0]; i++) {
+    char base[48];
     if (strcmp(MAPA[i].norm, norm)) continue;
     p = MAPA[i].ids;
     while (*p && n < max && n < 8) {
       size_t k = 0;
-      while (*p && *p != ';' && k + 1 < sizeof buf[0]) buf[n][k++] = *p++;
-      buf[n][k] = 0;
-      ids[n] = buf[n];
-      n++;
+      while (*p && *p != ';' && k + 1 < sizeof base) base[k++] = *p++;
+      base[k] = 0;
+      if (!strncmp(base, "tgh:", 4)) {
+        int t;
+        for (t = 0; t < 3 && n < max && n < 8; t++) {
+          snprintf(buf[n], sizeof buf[n], "%s@%s", base, srv[t]);
+          ids[n] = buf[n];
+          n++;
+        }
+      } else {
+        snprintf(buf[n], sizeof buf[n], "%s", base);
+        ids[n] = buf[n];
+        n++;
+      }
       if (*p == ';') p++;
     }
     return n;
@@ -257,49 +269,35 @@ static char *resolverStp(const char *id) {
   return copia;
 }
 
-static char *resolverTghRef(const char *id, char *refOut, size_t refN) {
-  static const char *servidor[] = { "live", "live2", "live3" };
-  char core[200], paginaRef[200], streamRef[320], dst[16], *html, *u, *streamurl = NULL, *m, *copia = NULL;
-  const char *cab[3];
-  int s, st;
+static char *resolverTghRef(const char *payload, char *refOut, size_t refN) {
+  char id[48], srv[12], core[200], paginaRef[200], *html, *u, *streamurl = NULL, *m, *copia = NULL;
+  const char *cab[3], *at = strchr(payload, '@');
+  size_t idn = at ? (size_t)(at - payload) : strlen(payload);
+  if (idn >= sizeof id) idn = sizeof id - 1;
+  memcpy(id, payload, idn);
+  id[idn] = 0;
+  snprintf(srv, sizeof srv, "%s", at && at[1] ? at + 1 : "live");
   snprintf(paginaRef, sizeof paginaRef, "Referer: https://www.televisiongratishd.org/%s-en-vivo.php", id);
   cab[0] = "User-Agent: " STP_UA;
+  cab[1] = paginaRef;
   cab[2] = NULL;
-  for (s = 0; s < 3; s++) {
-    snprintf(core, sizeof core, "https://www.televisiongratishd.org/%s/core.php?canal=%s", servidor[s], id);
-    cab[1] = paginaRef;
-    html = rede_baixar_com(core, 8, cab);
-    if (!html) continue;
-    u = extrairUrl(html, "stream.php?canal=");
-    if (u) { streamurl = malloc(strlen(u) + 1); if (streamurl) strcpy(streamurl, u); }
-    free(html);
-    if (!streamurl) continue;
-    cab[1] = paginaRef;
-    html = rede_baixar_com(streamurl, 8, cab);
-    m = html ? extrairM3u8(html) : NULL;
-    if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
-    free(html);
-    if (!copia) { free(streamurl); streamurl = NULL; continue; }
-    snprintf(streamRef, sizeof streamRef, "Referer: %s", streamurl);
-    cab[1] = streamRef;
-    st = 0;
-    rede_url_final_cab(copia, 7, cab, dst, sizeof dst, &st);
-    if (st >= 400) {
-      free(copia); copia = NULL;
-      free(streamurl); streamurl = NULL;
-      printf("[tvgratishd] %s: opcion %d offline (HTTP %d)\n", id, s + 1, st);
-      fflush(stdout);
-      continue;
-    }
-    snprintf(refOut, refN, "%s", streamurl);
-    free(streamurl);
-    printf("[tvgratishd] %s: opcion %d ok (HTTP %d)\n", id, s + 1, st);
-    fflush(stdout);
-    return copia;
-  }
-  printf("[tvgratishd] %s: las 3 opciones offline\n", id);
+  snprintf(core, sizeof core, "https://www.televisiongratishd.org/%s/core.php?canal=%s", srv, id);
+  html = rede_baixar_com(core, 8, cab);
+  if (!html) { printf("[tvgratishd] %s@%s: core no abrio\n", id, srv); fflush(stdout); return NULL; }
+  u = extrairUrl(html, "stream.php?canal=");
+  if (u) { streamurl = malloc(strlen(u) + 1); if (streamurl) strcpy(streamurl, u); }
+  free(html);
+  if (!streamurl) { printf("[tvgratishd] %s@%s: sin stream.php\n", id, srv); fflush(stdout); return NULL; }
+  html = rede_baixar_com(streamurl, 8, cab);
+  m = html ? extrairM3u8(html) : NULL;
+  if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
+  free(html);
+  if (!copia) { free(streamurl); printf("[tvgratishd] %s@%s: sin m3u8\n", id, srv); fflush(stdout); return NULL; }
+  snprintf(refOut, refN, "%s", streamurl);
+  free(streamurl);
+  printf("[tvgratishd] %s@%s -> %.50s\n", id, srv, copia);
   fflush(stdout);
-  return NULL;
+  return copia;
 }
 
 const char *tvstreamtp_resolver(const char *token) {
