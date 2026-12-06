@@ -32,7 +32,7 @@ static int querSair;
 static Uint32 agoraTk;
 static long long agoraS;
 
-static int canal = -1, opcao, viaProxy, naPrimeira = 1, tentouDireto, opcoesTentadas, religou, semSinal, modoVideo;
+static int canal = -1, opcao, viaProxy, naPrimeira = 1, tentouDireto, opcoesTentadas, religou, reintentoStp, semSinal, modoVideo;
 static Uint32 tocouEm, prontoEm;
 static GfxRect janelaPrevia = { 80, 56, 768, 432 };
 static char marcadoChave[256], marcadoTitulo[240];
@@ -312,6 +312,7 @@ static void tocarCanal(int c, int op, int modo) {
   tentouDireto = 0;
   opcoesTentadas = 0;
   religou = 0;
+  reintentoStp = 0;
   semSinal = 0;
   if (strcmp(tvcfg.ultimo, TV_S(l, l->canais[c].chave))) {
     snprintf(tvcfg.ultimo, sizeof tvcfg.ultimo, "%s", TV_S(l, l->canais[c].chave));
@@ -361,6 +362,7 @@ void player_ciclo_evento(Uint32 tipo) {
     tentouDireto = 0;
     opcoesTentadas = 0;
     religou = 0;
+    reintentoStp = 0;
     iniciarOpcao(1);
   }
 }
@@ -383,6 +385,7 @@ static void mudarOpcao(int d) {
   tentouDireto = 0;
   opcoesTentadas = 0;
   religou = 0;
+  reintentoStp = 0;
   semSinal = 0;
   if (modoVideo == MV_NADA) modoVideo = MV_CHEIO;
   iniciarOpcao(1);
@@ -390,15 +393,41 @@ static void mudarOpcao(int d) {
   toast(b);
 }
 
+static int opcaoStreamtp(void) {
+  const TvLista *l = L();
+  const TvCanal *k;
+  if (!l || canal < 0 || canal >= l->nCanais) return 0;
+  k = &l->canais[canal];
+  if (opcao < 0 || opcao >= k->nOp) return 0;
+  return !strncmp(TV_S(l, l->ops[k->op0 + opcao].url), "stp:", 4);
+}
+static int idStreamtp(char *dst, size_t n) {
+  const TvLista *l = L();
+  const TvCanal *k;
+  const char *u;
+  if (!opcaoStreamtp()) return 0;
+  k = &l->canais[canal];
+  u = TV_S(l, l->ops[k->op0 + opcao].url);
+  snprintf(dst, n, "%s", u + 4);
+  return 1;
+}
 static void proximaTentativa(void) {
   int n = nOpcoes(canal);
+  int stp = opcaoStreamtp();
   char b[96];
+  if (stp && !prontoEm && reintentoStp < 2) {
+    char id[48];
+    reintentoStp++;
+    if (idStreamtp(id, sizeof id)) tvstreamtp_invalidar(id);
+    iniciarOpcao(naPrimeira);
+    return;
+  }
   if (prontoEm && religou < 2) {
     religou++;
     iniciarOpcao(naPrimeira);
     return;
   }
-  if (naPrimeira && !tentouDireto) {
+  if (!stp && naPrimeira && !tentouDireto) {
     tentouDireto = 1;
     iniciarOpcao(0);
     return;
@@ -412,6 +441,7 @@ static void proximaTentativa(void) {
   opcao = (opcao + 1) % n;
   tentouDireto = 0;
   religou = 0;
+  reintentoStp = 0;
   iniciarOpcao(1);
   snprintf(b, sizeof b, T("Probando opción %d de %d"), opcao + 1, n);
   if (modoVideo == MV_CHEIO) toast(b);

@@ -201,6 +201,7 @@ static void desenharBarra(void) {
     ui_texto_centro(TXT_G23B, badge, x + bw * 0.5f, 824 + (36 - ui_altura(TXT_G23B)) * 0.5f, UI_BRANCO, a);
     b[0] = 0;
     if (video_pronto() && video_altura() > 0) snprintf(b, sizeof b, "%dp", video_altura());
+    if (opcaoStreamtp()) snprintf(b + strlen(b), sizeof b - strlen(b), "%sstreamtp", b[0] ? "   ·   " : "");
     if (tvcfg_favorito(TV_S(l, l->canais[canal].chave))) snprintf(b + strlen(b), sizeof b - strlen(b), "%s★ %s", b[0] ? "   ·   " : "", T("Favorito"));
     if (b[0]) ui_texto(TXT_G23B, b, tx, 824 + (36 - ui_altura(TXT_G23B)) * 0.5f, 0xA9A9B8, a);
   }
