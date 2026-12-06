@@ -130,6 +130,15 @@ const char *tvstreamtp_cab(const char *token) {
 }
 
 
+static void desescapar(char *s) {
+  char *d = s;
+  for (; *s; s++) {
+    if (s[0] == '\\' && s[1] == '/') { *d++ = '/'; s++; }
+    else *d++ = *s;
+  }
+  *d = 0;
+}
+
 static char *extrairUrl(char *html, const char *needle) {
   static char out[512];
   char *h = strstr(html, needle), *ini, *fim, *d, *s;
@@ -262,6 +271,7 @@ static char *resolverStp(const char *id) {
   cab[2] = NULL;
   html = rede_baixar_com(url, 10, cab);
   if (!html) { printf("[streamtp] %s: la pagina no abrio\n", id); fflush(stdout); return NULL; }
+  desescapar(html);
   m = extrairM3u8(html);
   if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
   free(html);
@@ -284,11 +294,13 @@ static char *resolverTghRef(const char *payload, char *refOut, size_t refN) {
   snprintf(core, sizeof core, "https://www.televisiongratishd.org/%s/core.php?canal=%s", srv, id);
   html = rede_baixar_com(core, 8, cab);
   if (!html) { printf("[tvgratishd] %s@%s: core no abrio\n", id, srv); fflush(stdout); return NULL; }
+  desescapar(html);
   u = extrairUrl(html, "stream.php?canal=");
   if (u) { streamurl = malloc(strlen(u) + 1); if (streamurl) strcpy(streamurl, u); }
   free(html);
   if (!streamurl) { printf("[tvgratishd] %s@%s: sin stream.php\n", id, srv); fflush(stdout); return NULL; }
   html = rede_baixar_com(streamurl, 8, cab);
+  if (html) desescapar(html);
   m = html ? extrairM3u8(html) : NULL;
   if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
   free(html);
