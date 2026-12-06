@@ -57,6 +57,9 @@ static const struct { const char *norm, *ids; } MAPA[] = {
   { "distritocomedia", "tgh:distritocomedia" },
 };
 
+typedef struct { char tok[48], url[1024], ref[256]; time_t quando; } Cache;
+static Cache cache[64];
+
 int tvstreamtp_ids(const char *norm, const char *ids[], int max) {
   static char buf[8][48];
   size_t i;
@@ -89,19 +92,56 @@ const char *tvstreamtp_etiqueta(const char *token) {
 }
 
 const char *tvstreamtp_cab(const char *token) {
-  static char cab[320];
+  static char cab[420];
   if (token && !strncmp(token, "tgh:", 4)) {
+    int i;
+    const char *ref = NULL;
+    char origem[160];
+    for (i = 0; i < 64; i++) if (!strcmp(cache[i].tok, token) && cache[i].ref[0]) { ref = cache[i].ref; break; }
+    if (!ref) ref = "https://regionales.saohgdassregions.com/";
+    origem[0] = 0;
+    { const char *p = strstr(ref, "://");
+      if (p) { const char *b = p + 3, *e = b; while (*e && *e != '/') e++;
+        snprintf(origem, sizeof origem, "%.*s%.*s", (int)(p + 3 - ref), ref, (int)(e - b), b); } }
     snprintf(cab, sizeof cab,
-      "User-Agent: " STP_UA "\n"
-      "Referer: https://regionales.saohgdassregions.com/stream.php?canal=%s\n"
-      "Origin: https://regionales.saohgdassregions.com\n", token + 4);
+      "User-Agent: " STP_UA "\nReferer: %s\nOrigin: %s\n", ref, origem[0] ? origem : "https://regionales.saohgdassregions.com");
     return cab;
   }
   return "User-Agent: " STP_UA "\nReferer: https://streamtp99a.sbs/\nOrigin: https://streamtp99a.sbs\n";
 }
 
-typedef struct { char tok[48], url[1024]; time_t quando; } Cache;
-static Cache cache[64];
+
+static char *extrairUrl(char *html, const char *needle) {
+  static char out[512];
+  char *h = strstr(html, needle), *ini, *fim, *d, *s;
+  size_t n;
+  if (!h) return NULL;
+  ini = h;
+  while (ini > html) {
+    char c = ini[-1];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+        c == ':' || c == '/' || c == '.' || c == '?' || c == '=' || c == '&' ||
+        c == '-' || c == '_' || c == '%' || c == ';') ini--;
+    else break;
+  }
+  fim = h;
+  while (*fim) {
+    char c = *fim;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+        c == ':' || c == '/' || c == '.' || c == '?' || c == '=' || c == '&' ||
+        c == '-' || c == '_' || c == '%' || c == ';') fim++;
+    else break;
+  }
+  n = (size_t)(fim - ini);
+  if (n == 0 || n >= sizeof out) return NULL;
+  for (s = ini, d = out; s < fim;) {
+    if (!strncmp(s, "&amp;", 5)) { *d++ = '&'; s += 5; }
+    else *d++ = *s++;
+  }
+  *d = 0;
+  if (strncmp(out, "http", 4)) return NULL;
+  return out;
+}
 
 static char *extrairM3u8(char *html) {
   static const char *marca[] = { "domhsd", "regionales", "mono.m3u8", "index.m3u8", ".m3u8" };
@@ -165,35 +205,55 @@ static char *resolverStp(const char *id) {
   return copia;
 }
 
-static char *resolverTgh(const char *id) {
-  char url[200], ref[200], *html, *m, *lista, *copia = NULL;
+static char *resolverTghRef(const char *id, char *refOut, size_t refN) {
+  static const char *servidor[] = { "live", "live2", "live3" };
+  char core[200], paginaRef[200], streamRef[320], *html, *u, *streamurl = NULL, *m, *lista, *copia = NULL;
   const char *cab[3];
-  snprintf(url, sizeof url, "https://regionales.saohgdassregions.com/stream.php?canal=%s", id);
+  int s;
+  snprintf(paginaRef, sizeof paginaRef, "Referer: https://www.televisiongratishd.org/%s-en-vivo.php", id);
   cab[0] = "User-Agent: " STP_UA;
-  cab[1] = "Referer: https://www.televisiongratishd.org/";
   cab[2] = NULL;
-  html = rede_baixar_com(url, 10, cab);
-  if (!html) { printf("[tvgratishd] %s: la pagina no abrio\n", id); fflush(stdout); return NULL; }
-  m = extrairM3u8(html);
-  if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
-  free(html);
-  if (!copia) { printf("[tvgratishd] %s: no se encontro el m3u8\n", id); fflush(stdout); return NULL; }
-  snprintf(ref, sizeof ref, "Referer: https://regionales.saohgdassregions.com/stream.php?canal=%s", id);
-  cab[1] = ref;
-  lista = rede_baixar_com(copia, 8, cab);
-  if (!lista || !strstr(lista, "#EXTM3U")) {
+  for (s = 0; s < 3; s++) {
+    snprintf(core, sizeof core, "https://www.televisiongratishd.org/%s/core.php?canal=%s", servidor[s], id);
+    cab[1] = paginaRef;
+    html = rede_baixar_com(core, 6, cab);
+    if (!html) continue;
+    u = extrairUrl(html, "stream.php?canal=");
+    if (u) { streamurl = malloc(strlen(u) + 1); if (streamurl) strcpy(streamurl, u); }
+    free(html);
+    if (!streamurl) continue;
+    cab[1] = paginaRef;
+    html = rede_baixar_com(streamurl, 6, cab);
+    m = html ? extrairM3u8(html) : NULL;
+    if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
+    free(html);
+    if (!copia) { free(streamurl); streamurl = NULL; continue; }
+    snprintf(streamRef, sizeof streamRef, "Referer: %s", streamurl);
+    cab[1] = streamRef;
+    lista = rede_baixar_com(copia, 5, cab);
+    if (lista && strstr(lista, "#EXTM3U")) {
+      free(lista);
+      snprintf(refOut, refN, "%s", streamurl);
+      free(streamurl);
+      printf("[tvgratishd] %s: opcion %d viva\n", id, s + 1);
+      fflush(stdout);
+      return copia;
+    }
     free(lista);
     free(copia);
-    printf("[tvgratishd] %s: offline (la lista no responde)\n", id);
+    copia = NULL;
+    free(streamurl);
+    streamurl = NULL;
+    printf("[tvgratishd] %s: opcion %d offline\n", id, s + 1);
     fflush(stdout);
-    return NULL;
   }
-  free(lista);
-  return copia;
+  printf("[tvgratishd] %s: las 3 opciones offline\n", id);
+  fflush(stdout);
+  return NULL;
 }
 
 const char *tvstreamtp_resolver(const char *token) {
-  char *m;
+  char *m, ref[256];
   int i, livre = -1;
   time_t agora = time(NULL);
   if (!tvstreamtp_es(token)) return NULL;
@@ -205,11 +265,13 @@ const char *tvstreamtp_resolver(const char *token) {
       break;
     }
   }
-  m = !strncmp(token, "tgh:", 4) ? resolverTgh(token + 4) : resolverStp(token + 4);
+  ref[0] = 0;
+  m = !strncmp(token, "tgh:", 4) ? resolverTghRef(token + 4, ref, sizeof ref) : resolverStp(token + 4);
   if (!m) return NULL;
   if (livre < 0) livre = (int)(agora % 64);
   snprintf(cache[livre].tok, sizeof cache[livre].tok, "%s", token);
   snprintf(cache[livre].url, sizeof cache[livre].url, "%s", m);
+  snprintf(cache[livre].ref, sizeof cache[livre].ref, "%s", ref);
   cache[livre].quando = agora;
   free(m);
   printf("[%s] %s -> %.60s\n", tvstreamtp_etiqueta(token), token + 4, cache[livre].url);
