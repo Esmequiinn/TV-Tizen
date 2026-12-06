@@ -259,45 +259,43 @@ static char *resolverStp(const char *id) {
 
 static char *resolverTghRef(const char *id, char *refOut, size_t refN) {
   static const char *servidor[] = { "live", "live2", "live3" };
-  char core[200], paginaRef[200], streamRef[320], *html, *u, *streamurl = NULL, *m, *lista, *copia = NULL;
+  char core[200], paginaRef[200], streamRef[320], dst[16], *html, *u, *streamurl = NULL, *m, *copia = NULL;
   const char *cab[3];
-  int s;
+  int s, st;
   snprintf(paginaRef, sizeof paginaRef, "Referer: https://www.televisiongratishd.org/%s-en-vivo.php", id);
   cab[0] = "User-Agent: " STP_UA;
   cab[2] = NULL;
   for (s = 0; s < 3; s++) {
     snprintf(core, sizeof core, "https://www.televisiongratishd.org/%s/core.php?canal=%s", servidor[s], id);
     cab[1] = paginaRef;
-    html = rede_baixar_com(core, 6, cab);
+    html = rede_baixar_com(core, 8, cab);
     if (!html) continue;
     u = extrairUrl(html, "stream.php?canal=");
     if (u) { streamurl = malloc(strlen(u) + 1); if (streamurl) strcpy(streamurl, u); }
     free(html);
     if (!streamurl) continue;
     cab[1] = paginaRef;
-    html = rede_baixar_com(streamurl, 6, cab);
+    html = rede_baixar_com(streamurl, 8, cab);
     m = html ? extrairM3u8(html) : NULL;
     if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
     free(html);
     if (!copia) { free(streamurl); streamurl = NULL; continue; }
     snprintf(streamRef, sizeof streamRef, "Referer: %s", streamurl);
     cab[1] = streamRef;
-    lista = rede_baixar_com(copia, 5, cab);
-    if (lista && strstr(lista, "#EXTM3U")) {
-      free(lista);
-      snprintf(refOut, refN, "%s", streamurl);
-      free(streamurl);
-      printf("[tvgratishd] %s: opcion %d viva\n", id, s + 1);
+    st = 0;
+    rede_url_final_cab(copia, 7, cab, dst, sizeof dst, &st);
+    if (st >= 400) {
+      free(copia); copia = NULL;
+      free(streamurl); streamurl = NULL;
+      printf("[tvgratishd] %s: opcion %d offline (HTTP %d)\n", id, s + 1, st);
       fflush(stdout);
-      return copia;
+      continue;
     }
-    free(lista);
-    free(copia);
-    copia = NULL;
+    snprintf(refOut, refN, "%s", streamurl);
     free(streamurl);
-    streamurl = NULL;
-    printf("[tvgratishd] %s: opcion %d offline\n", id, s + 1);
+    printf("[tvgratishd] %s: opcion %d ok (HTTP %d)\n", id, s + 1, st);
     fflush(stdout);
+    return copia;
   }
   printf("[tvgratishd] %s: las 3 opciones offline\n", id);
   fflush(stdout);
