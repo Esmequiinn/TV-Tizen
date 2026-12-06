@@ -258,6 +258,7 @@ static void iniciarOpcao(int primeira) {
   o = &l->ops[k->op0 + opcao];
   url = TV_S(l, o->url);
   cab = TV_S(l, o->cab);
+  int esStreamtp = 0;
   if (!strncmp(url, "stp:", 4)) {
     const char *real = tvstreamtp_resolver(url + 4);
     if (!real) {
@@ -266,6 +267,7 @@ static void iniciarOpcao(int primeira) {
     }
     url = real;
     cab = tvstreamtp_cab();
+    esStreamtp = 1;
   }
   alvo = url;
   naPrimeira = primeira;
@@ -274,7 +276,12 @@ static void iniciarOpcao(int primeira) {
   video_definir_reconexao(0);
   video_definir_modo_live(0);
   viaProxy = 0;
-  if (proxy && proxyts_disponivel() && proxyts_candidata(url, 0) && strlen(url) + 16 < sizeof buf) {
+  if (esStreamtp && proxyts_disponivel() && strlen(url) + 16 < sizeof buf) {
+    proxyts_definir_cabecalhos(cab);
+    snprintf(buf, sizeof buf, "%s%s", PROXYTS_HLS, url);
+    alvo = buf;
+    viaProxy = 1;
+  } else if (proxy && proxyts_disponivel() && proxyts_candidata(url, 0) && strlen(url) + 16 < sizeof buf) {
     proxyts_definir_cabecalhos(cab);
     snprintf(buf, sizeof buf, "%s%s", PROXYTS_PREFIXO, url);
     alvo = buf;

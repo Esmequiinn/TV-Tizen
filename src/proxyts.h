@@ -32,7 +32,10 @@ void proxyts_parar(void);
 // vira a URL local de uma sessao nova; qualquer outra fonte encerra a sessao em
 // curso e volta como veio. Chamar logo antes de cada video_tocar.
 #define PROXYTS_PREFIXO "nvproxy:"
+#define PROXYTS_HLS "nvhls:"
 const char *proxyts_resolver(const char *url, char *buf, size_t n);
+int  proxyts_url_hls(const char *fonte, char *saida, size_t n);
+int  proxyts_hls_candidata(const char *url, const char *cabs);
 // 1 quando `url` e uma URL deste proxy.
 int  proxyts_e_url(const char *url);
 // CABECALHOS DA PROXIMA SESSAO (#283): as linhas "Nome: valor" que o addon

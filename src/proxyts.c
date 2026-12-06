@@ -15,7 +15,24 @@ int proxyts_candidata(const char *url, int mp4) {
   return 1;
 }
 
+int proxyts_hls_candidata(const char *url, const char *cabs) {
+  const char *q;
+  size_t n, i;
+  char low[512];
+  if (!url || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))) return 0;
+  if (!strncmp(url, "http://127.0.0.1", 16)) return 0;
+  q = strchr(url, '?');
+  n = q ? (size_t)(q - url) : strlen(url);
+  if (n >= sizeof low) n = sizeof low - 1;
+  for (i = 0; i < n; i++) low[i] = (char)(url[i] >= 'A' && url[i] <= 'Z' ? url[i] + 32 : url[i]);
+  low[n] = 0;
+  if (!strstr(low, ".m3u8") && !strstr(low, "/m3u8")) return 0;
+  if (strstr(low, "addonlatam") || strstr(low, "/px/")) return 1;
+  return cabs && *cabs;
+}
+
 #if defined(__EMSCRIPTEN__) || defined(NV_ANDROID)
+int  proxyts_url_hls(const char *f, char *s, size_t n) { (void)f; (void)s; (void)n; return 0; }
 void proxyts_definir_cabecalhos(const char *c) { (void)c; }
 int  proxyts_redirecionou(void) { return 0; }
 int  proxyts_disponivel(void) { return 0; }
@@ -24,6 +41,7 @@ void proxyts_parar(void) {}
 int  proxyts_e_url(const char *u) { (void)u; return 0; }
 const char *proxyts_resolver(const char *url, char *buf, size_t n) {
   (void)buf; (void)n;
+  if (url && !strncmp(url, PROXYTS_HLS, 6)) return url + 6;
   return url && !strncmp(url, PROXYTS_PREFIXO, 8) ? url + 8 : url;
 }
 #else
@@ -64,6 +82,7 @@ static char fonteAtual[NV_MEDIA_URL_MAX];
 // Cabecalhos do addon: os pendentes (proxima sessao) e os da sessao em curso.
 static char cabsPendentes[512], cabsAtual[512];
 static atomic_uint sessaoAtual, sessaoRedirecionada;
+static int modoHls;
 // O download do segmento em curso, para a troca de canal cortar na hora (a
 // conta de 1 tela recusaria o canal novo com o velho ainda baixando).
 static volatile int *cancelarEmCurso;
@@ -209,6 +228,7 @@ typedef struct PxConexao {
   struct PxConexao *proxima;
   uint64_t pos;
   int proteger;                    // cursor entregue, protegido por fluxo->trava
+  int head;
 } PxConexao;
 
 // O uMS faz mais de um GET durante o mesmo load (sonda e leitura). Uma
@@ -583,6 +603,280 @@ static void pxServirFluxo(PxConexao *c) {
   free(b);
 }
 
+
+static int pxHex(int c) {
+  return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+static void pxCodificar(const char *s, char *d, size_t n) {
+  static const char H[] = "0123456789ABCDEF";
+  size_t k = 0;
+  for (; *s && k + 4 < n; s++) {
+    unsigned char c = (unsigned char)*s;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') d[k++] = (char)c;
+    else { d[k++] = '%'; d[k++] = H[c >> 4]; d[k++] = H[c & 15]; }
+  }
+  d[k] = 0;
+}
+static void pxDecodificar(const char *s, char *d, size_t n) {
+  size_t k = 0;
+  while (*s && *s != ' ' && *s != '&' && *s != '\r' && *s != '\n' && k + 1 < n) {
+    if (*s == '%' && pxHex(s[1]) >= 0 && pxHex(s[2]) >= 0) { d[k++] = (char)(pxHex(s[1]) * 16 + pxHex(s[2])); s += 3; }
+    else d[k++] = *s++;
+  }
+  d[k] = 0;
+}
+typedef struct { char *b; size_t n, cap, teto; } PxAcum;
+static int pxAcumular(void *o, const char *d, size_t n) {
+  PxAcum *a = o;
+  if (a->n + n > a->teto) return 0;
+  if (a->n + n + 1 > a->cap) {
+    size_t cap = a->cap ? a->cap : 262144;
+    char *nb;
+    while (cap < a->n + n + 1) cap *= 2;
+    nb = realloc(a->b, cap);
+    if (!nb) return 0;
+    a->b = nb; a->cap = cap;
+  }
+  memcpy(a->b + a->n, d, n);
+  a->n += n;
+  a->b[a->n] = 0;
+  return 1;
+}
+static char *pxBaixarTudo(const char *url, const char *cabs, size_t teto, size_t *n, char *fin) {
+  PxAcum a;
+  int64_t total = 0, bytes = 0;
+  int st = 0, cross = 0, r;
+  memset(&a, 0, sizeof a);
+  a.teto = teto;
+  fin[0] = 0;
+  r = rede_fluxo64(url, cabs && *cabs ? cabs : NULL, 0, pxAcumular, &a, &total, &st, NULL, fin, &cross, 20000, &bytes);
+  if (r != 0 || st < 200 || st >= 300 || !a.b) { free(a.b); return NULL; }
+  *n = a.n;
+  return a.b;
+}
+static void pxResponder(PxConexao *c, const char *tipo, const void *b, size_t n) {
+  char cab[256];
+  snprintf(cab, sizeof cab, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lu\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n", tipo, (unsigned long)n);
+  if (pxEnviar(c->s, cab, strlen(cab)) && n && !c->head) pxEnviar(c->s, b, n);
+}
+static void pxRecusar(int s) {
+  static const char nao[] = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  pxEnviar(s, nao, sizeof nao - 1);
+}
+static int pxSaidaPor(char **o, size_t *n, size_t *cap, const char *t, size_t k) {
+  if (*n + k + 2 > *cap) {
+    size_t c = *cap ? *cap * 2 : 65536;
+    char *nb;
+    while (c < *n + k + 2) c *= 2;
+    nb = realloc(*o, c);
+    if (!nb) return 0;
+    *o = nb; *cap = c;
+  }
+  memcpy(*o + *n, t, k);
+  *n += k;
+  (*o)[*n] = 0;
+  return 1;
+}
+static void pxHlsLocal(unsigned s, const char *rota, const char *abs, char *dst, size_t n) {
+  char *enc = malloc(NV_MEDIA_URL_MAX * 3);
+  if (!enc) { snprintf(dst, n, "%s", abs); return; }
+  pxCodificar(abs, enc, NV_MEDIA_URL_MAX * 3);
+  snprintf(dst, n, "http://127.0.0.1:%d/%s?s=%u&u=%s", porta, rota, s, enc);
+  free(enc);
+}
+static long pxInicioLonge(const unsigned char *b, size_t n);
+static unsigned segSessao;
+static int segProxy;
+static int pxSegDisfarcado(const char *url) {
+  long n = 0;
+  int st = 0, er = 0, r = 1;
+  char fin[NV_MEDIA_URL_MAX];
+  unsigned char *b = (unsigned char *)rede_baixar_trecho_st(url, 8, 0, 4095, &n, &st, &er, fin, sizeof fin);
+  if (b && n > 8 && (!st || (st >= 200 && st < 300))) {
+    long off = pxInicioLonge(b, (size_t)n);
+    if (off == 0) r = 0;
+    else if (off > 0) r = 1;
+    else r = (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') ||
+             (b[0] == 0xFF && b[1] == 0xD8) || !memcmp(b, "GIF8", 4) || !memcmp(b, "BM", 2);
+  }
+  free(b);
+  return r;
+}
+static int pxSegmentosPeloApp(unsigned sessao, const char *primeiro, const char *cabs) {
+  int r;
+  if (cabs && *cabs) return 1;
+  pthread_mutex_lock(&trava);
+  r = segSessao == sessao ? segProxy : -1;
+  pthread_mutex_unlock(&trava);
+  if (r >= 0) return r;
+  r = pxSegDisfarcado(primeiro);
+  pthread_mutex_lock(&trava);
+  segSessao = sessao; segProxy = r;
+  pthread_mutex_unlock(&trava);
+  printf("[proxy-hls] sessao %u: pedazos %s\n", sessao, r ? "por el app (disfrazados)" : "directos");
+  fflush(stdout);
+  return r;
+}
+static void pxHlsSegmento(PxConexao *c, const char *url, const char *cabs);
+static void pxHlsLista(PxConexao *c, const char *url, const char *cabs) {
+  size_t n = 0, on = 0, ocap = 0;
+  char *fin = malloc(8192), *b, *o = NULL, *linha = malloc(NV_MEDIA_URL_MAX), *abs = malloc(NV_MEDIA_URL_MAX), *loc = malloc(NV_MEDIA_URL_MAX * 3 + 128);
+  const char *p, *base;
+  int variante = 0, direto = 0;
+  if (!fin || !linha || !abs || !loc) { pxRecusar(c->s); goto fim; }
+  b = pxBaixarTudo(url, cabs, 4u << 20, &n, fin);
+  if (b && n >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) {
+    memmove(b, b + 3, n - 3 + 1);
+    n -= 3;
+  }
+  if (!b || n < 7 || strncmp(b, "#EXTM3U", 7)) {
+    printf("[proxy-hls] sessao %u: no es lista (%lu B), se manda como pedazo\n", c->sessao, (unsigned long)n);
+    fflush(stdout);
+    free(b);
+    pxHlsSegmento(c, url, cabs);
+    goto fim;
+  }
+  base = fin[0] ? fin : url;
+  { const char *q = b;
+    int var = 0;
+    while (*q) {
+      size_t k = strcspn(q, "\r\n");
+      if (!strncmp(q, "#EXT-X-STREAM-INF", 17)) var = 1;
+      else if (k && q[0] != '#') {
+        snprintf(linha, NV_MEDIA_URL_MAX, "%.*s", (int)(k < NV_MEDIA_URL_MAX ? k : NV_MEDIA_URL_MAX - 1), q);
+        pxJuntar(base, linha, abs, NV_MEDIA_URL_MAX);
+        if (!var) direto = !pxSegmentosPeloApp(c->sessao, abs, cabs);
+        break;
+      }
+      q += k;
+      while (*q == '\r' || *q == '\n') q++;
+    } }
+  for (p = b; *p; ) {
+    size_t k = strcspn(p, "\r\n");
+    snprintf(linha, NV_MEDIA_URL_MAX, "%.*s", (int)(k < NV_MEDIA_URL_MAX ? k : NV_MEDIA_URL_MAX - 1), p);
+    if (linha[0] == '#') {
+      char *u = strstr(linha, "URI=\"");
+      if (!strncmp(linha, "#EXT-X-STREAM-INF", 17)) variante = 1;
+      if (u) {
+        char *f = strchr(u + 5, '"');
+        if (f) {
+          *f = 0;
+          pxJuntar(base, u + 5, abs, NV_MEDIA_URL_MAX);
+          if (!strncmp(linha, "#EXT-X-MEDIA:", 13) || !strncmp(linha, "#EXT-X-I-FRAME-STREAM-INF", 25)) pxHlsLocal(c->sessao, "h.m3u8", abs, loc, NV_MEDIA_URL_MAX * 3 + 128);
+          else snprintf(loc, NV_MEDIA_URL_MAX * 3 + 128, "%s", abs);
+          pxSaidaPor(&o, &on, &ocap, linha, (size_t)(u + 5 - linha));
+          pxSaidaPor(&o, &on, &ocap, loc, strlen(loc));
+          pxSaidaPor(&o, &on, &ocap, "\"", 1);
+          pxSaidaPor(&o, &on, &ocap, f + 1, strlen(f + 1));
+        } else pxSaidaPor(&o, &on, &ocap, linha, strlen(linha));
+      } else pxSaidaPor(&o, &on, &ocap, linha, strlen(linha));
+      pxSaidaPor(&o, &on, &ocap, "\n", 1);
+    } else if (linha[0]) {
+      pxJuntar(base, linha, abs, NV_MEDIA_URL_MAX);
+      if (!variante && direto) snprintf(loc, NV_MEDIA_URL_MAX * 3 + 128, "%s", abs);
+      else pxHlsLocal(c->sessao, variante ? "h.m3u8" : "s.ts", abs, loc, NV_MEDIA_URL_MAX * 3 + 128);
+      variante = 0;
+      pxSaidaPor(&o, &on, &ocap, loc, strlen(loc));
+      pxSaidaPor(&o, &on, &ocap, "\n", 1);
+    }
+    p += k;
+    while (*p == '\r' || *p == '\n') p++;
+  }
+  free(b);
+  if (!o) { pxRecusar(c->s); goto fim; }
+  pxResponder(c, "application/vnd.apple.mpegurl", o, on);
+  free(o);
+fim:
+  free(fin); free(linha); free(abs); free(loc);
+}
+static long pxInicioLonge(const unsigned char *b, size_t n) {
+  size_t i, lim = n < 65536 ? n : 65536;
+  for (i = 0; i < lim; i++) {
+    if (b[i] != 0x47) continue;
+    if (i + 376 < n) { if (b[i + 188] == 0x47 && b[i + 376] == 0x47) return (long)i; }
+    else if (i + 188 < n) { if (b[i + 188] == 0x47) return (long)i; }
+    else if (n - i == 188) return (long)i;
+  }
+  return -1;
+}
+typedef struct {
+  PxConexao *c;
+  unsigned char *pre;
+  size_t npre;
+  int enviado;
+  int64_t total;
+} PxSeg;
+static long pxInicioFirme(const unsigned char *b, size_t n) {
+  size_t i, lim = n < 65536 ? n : 65536;
+  for (i = 0; i + 376 < n && i < lim; i++)
+    if (b[i] == 0x47 && b[i + 188] == 0x47 && b[i + 376] == 0x47) return (long)i;
+  return -1;
+}
+static int pxSegCabecalho(PxSeg *g, const char *tipo, long off) {
+  char cab[256];
+  if (g->total > 0 && g->total > off)
+    snprintf(cab, sizeof cab, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lld\r\nConnection: close\r\n\r\n",
+             tipo, (long long)(g->total - off));
+  else snprintf(cab, sizeof cab, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n\r\n", tipo);
+  g->enviado = 1;
+  if (off > 0) {
+    static unsigned avisado;
+    if (avisado != g->c->sessao) {
+      avisado = g->c->sessao;
+      printf("[proxy-hls] sessao %u: segmento disfarcado, %ld B removidos\n", g->c->sessao, off);
+      fflush(stdout);
+    }
+  }
+  if (!pxEnviar(g->c->s, cab, strlen(cab))) return 0;
+  if (g->c->head) return 0;
+  return g->npre > (size_t)off ? pxEnviar(g->c->s, g->pre + off, g->npre - (size_t)off) : 1;
+}
+static int pxSegRecebe(void *o, const char *d, size_t n) {
+  PxSeg *g = o;
+  long off;
+  if (g->enviado) return pxEnviar(g->c->s, d, n);
+  if (g->npre + n > 65536 + 4096) {
+    size_t cabe = 65536 + 4096 - g->npre;
+    memcpy(g->pre + g->npre, d, cabe);
+    g->npre += cabe;
+    off = pxInicioFirme(g->pre, g->npre);
+    if (!pxSegCabecalho(g, off >= 0 ? "video/mp2t" : "application/octet-stream", off >= 0 ? off : 0)) return 0;
+    return pxEnviar(g->c->s, d + cabe, n - cabe);
+  }
+  memcpy(g->pre + g->npre, d, n);
+  g->npre += n;
+  off = pxInicioFirme(g->pre, g->npre);
+  if (off >= 0) return pxSegCabecalho(g, "video/mp2t", off);
+  return 1;
+}
+static void pxHlsSegmento(PxConexao *c, const char *url, const char *cabs) {
+  PxSeg g;
+  int64_t bytes = 0;
+  int st = 0, cross = 0, r;
+  char *fin = malloc(8192);
+  memset(&g, 0, sizeof g);
+  g.c = c;
+  g.pre = malloc(65536 + 4096);
+  if (!fin || !g.pre) { free(fin); free(g.pre); pxRecusar(c->s); return; }
+  r = rede_fluxo64(url, cabs && *cabs ? cabs : NULL, 0, pxSegRecebe, &g, &g.total, &st, NULL, fin, &cross, 20000, &bytes);
+  if (!g.enviado) {
+    if ((r == 0 || r == 1) && st >= 200 && st < 300 && g.npre) {
+      long off = pxInicioLonge(g.pre, g.npre);
+      g.total = (int64_t)g.npre;
+      pxSegCabecalho(&g, off >= 0 ? "video/mp2t" : "application/octet-stream", off >= 0 ? off : 0);
+    } else {
+      printf("[proxy-hls] sessao %u: segmento falhou (HTTP %d)\n", c->sessao, st);
+      fflush(stdout);
+      pxRecusar(c->s);
+    }
+  } else if (r < 0) {
+    printf("[proxy-hls] sessao %u: segmento cortado (HTTP %d, %lld B)\n", c->sessao, st, (long long)bytes);
+    fflush(stdout);
+  }
+  free(fin);
+  free(g.pre);
+}
+
 static void *pxAtender(void *u) {
   PxConexao *c = u;
   char req[4096], cab[512], cabs[512];
@@ -603,8 +897,25 @@ static void *pxAtender(void *u) {
   if (s && s == atomic_load(&sessaoAtual)) snprintf(c->fonte, sizeof c->fonte, "%s", fonteAtual);
   else c->fonte[0] = 0;
   snprintf(cabs, sizeof cabs, "%s", c->fonte[0] ? cabsAtual : "");
-  pthread_mutex_unlock(&trava);
-  c->sessao = s;
+  { int hls = modoHls;
+    pthread_mutex_unlock(&trava);
+    c->sessao = s;
+    int ini = !strncmp(req, "GET /", 5) ? 5 : !strncmp(req, "HEAD /", 6) ? 6 : 0;
+    c->head = ini == 6;
+    if (hls && c->fonte[0] && ini &&
+        (!strncmp(req + ini, "h.m3u8", 6) || !strncmp(req + ini, "s.ts", 4))) {
+      char *u = malloc(NV_MEDIA_URL_MAX);
+      const char *fimLinha = strpbrk(req, "\r\n"), *qu = strstr(req, "&u=");
+      if (u) {
+        if (qu && (!fimLinha || qu < fimLinha)) pxDecodificar(qu + 3, u, NV_MEDIA_URL_MAX);
+        else snprintf(u, NV_MEDIA_URL_MAX, "%s", c->fonte);
+        if (!strncmp(req + ini, "s.ts", 4)) pxHlsSegmento(c, u, cabs);
+        else pxHlsLista(c, u, cabs);
+        free(u);
+      } else pxRecusar(c->s);
+      goto sair;
+    }
+  }
   if (!c->fonte[0] || strncmp(req, "GET ", 4)) {
     static const char nao[] = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     pxEnviar(c->s, nao, sizeof nao - 1);
@@ -762,9 +1073,28 @@ int proxyts_url(const char *fonte, char *saida, size_t n) {
   pxFluxoParar();
   snprintf(fonteAtual, sizeof fonteAtual, "%s", fonte);
   snprintf(cabsAtual, sizeof cabsAtual, "%s", cabsPendentes);
+  modoHls = 0;
   s = atomic_fetch_add(&sessaoAtual, 1) + 1;
   pthread_mutex_unlock(&trava);
   snprintf(saida, n, "http://127.0.0.1:%d/live.ts?s=%u", porta, s);
+  return 1;
+}
+
+int proxyts_url_hls(const char *fonte, char *saida, size_t n) {
+  unsigned s;
+  if (!fonte || !fonte[0] || !saida || n < 48) return 0;
+  pthread_mutex_lock(&trava);
+  if (!pxSubir()) { pthread_mutex_unlock(&trava); return 0; }
+  if (cancelarEmCurso) __atomic_store_n(cancelarEmCurso, 1, __ATOMIC_RELEASE);
+  pxFluxoParar();
+  snprintf(fonteAtual, sizeof fonteAtual, "%s", fonte);
+  snprintf(cabsAtual, sizeof cabsAtual, "%s", cabsPendentes);
+  modoHls = 1;
+  s = atomic_fetch_add(&sessaoAtual, 1) + 1;
+  pthread_mutex_unlock(&trava);
+  snprintf(saida, n, "http://127.0.0.1:%d/h.m3u8?s=%u", porta, s);
+  printf("[proxy-hls] sessao %u: lista VOD pelo app\n", s);
+  fflush(stdout);
   return 1;
 }
 
@@ -779,10 +1109,14 @@ void proxyts_parar(void) {
 }
 
 int proxyts_e_url(const char *url) {
-  return url && !strncmp(url, "http://127.0.0.1:", 17) && strstr(url, "/live.ts?s=");
+  return url && !strncmp(url, "http://127.0.0.1:", 17) && (strstr(url, "/live.ts?s=") || strstr(url, "/h.m3u8?s="));
 }
 
 const char *proxyts_resolver(const char *url, char *buf, size_t n) {
+  if (url && !strncmp(url, PROXYTS_HLS, 6)) {
+    if (proxyts_url_hls(url + 6, buf, n)) return buf;
+    return url + 6;
+  }
   if (url && !strncmp(url, PROXYTS_PREFIXO, 8)) {
     if (proxyts_url(url + 8, buf, n)) return buf;
     return url + 8;
