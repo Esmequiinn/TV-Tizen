@@ -279,6 +279,22 @@ static char *resolverStp(const char *id) {
   return copia;
 }
 
+static char *extrairSrcTgh(char *html) {
+  static char out[1024];
+  char *h = strstr(html, "var src"), *q, *s, *d;
+  if (!h) return NULL;
+  q = strchr(h, '"');
+  if (!q) return NULL;
+  for (s = q + 1, d = out; *s && *s != '"' && (size_t)(d - out) < sizeof out - 1;) {
+    if (!strncmp(s, "&amp;", 5)) { *d++ = '&'; s += 5; }
+    else if (s[0] == '\\' && s[1] == '/') { *d++ = '/'; s += 2; }
+    else *d++ = *s++;
+  }
+  *d = 0;
+  if (strncmp(out, "http", 4)) return NULL;
+  return out;
+}
+
 static char *resolverTghRef(const char *payload, char *refOut, size_t refN) {
   char id[48], srv[12], core[200], paginaRef[200], *html, *u, *streamurl = NULL, *m, *copia = NULL;
   const char *cab[3], *at = strchr(payload, '@');
@@ -301,10 +317,11 @@ static char *resolverTghRef(const char *payload, char *refOut, size_t refN) {
   if (!streamurl) { printf("[tvgratishd] %s@%s: sin stream.php\n", id, srv); fflush(stdout); return NULL; }
   html = rede_baixar_com(streamurl, 8, cab);
   if (html) desescapar(html);
-  m = html ? extrairM3u8(html) : NULL;
+  m = html ? extrairSrcTgh(html) : NULL;
+  if (!m && html) m = extrairM3u8(html);
   if (m) { copia = malloc(strlen(m) + 1); if (copia) strcpy(copia, m); }
   free(html);
-  if (!copia) { free(streamurl); printf("[tvgratishd] %s@%s: sin m3u8\n", id, srv); fflush(stdout); return NULL; }
+  if (!copia) { free(streamurl); printf("[tvgratishd] %s@%s: sin fuente\n", id, srv); fflush(stdout); return NULL; }
   snprintf(refOut, refN, "%s", streamurl);
   free(streamurl);
   printf("[tvgratishd] %s@%s -> %.50s\n", id, srv, copia);
